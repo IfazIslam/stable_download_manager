@@ -40,12 +40,9 @@ irm https://raw.githubusercontent.com/IfazIslam/stable_download_manager/main/ins
 1. Download `StableDownloadManager-win64.zip` from [Releases](https://github.com/IfazIslam/stable_download_manager/releases).
 2. Extract it anywhere and run `stable_download_manager.exe` (keep `scripts/` and `extensions/` in the same folder).
 
-### Prerequisites
-- **Windows 10 / 11 (x64)**
-- **Python 3.10+** with `yt-dlp` and `imageio-ffmpeg` (the installer installs these automatically if Python is in `PATH`, or run):
-  ```powershell
-  pip install yt-dlp imageio-ffmpeg
-  ```
+### Zero External Prerequisites
+- **Windows 10 / 11 (x64)** — that's it!
+- Both the **GUI Setup Wizard** (`stable_download_manager_setup.exe`) and the **Terminal Installer** (`install.ps1`) automatically set up an isolated embedded runtime (`yt-dlp` + `ffmpeg`) inside the app's `runtime\python\` folder if Python is not already installed on your PC. Nothing is added to your global PATH, and everything is removed cleanly on uninstall.
 
 ---
 

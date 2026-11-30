@@ -7,6 +7,8 @@ use std::thread;
 
 use serde::Deserialize;
 
+use crate::downloader::locate_python_exe;
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct CapturedDownload {
     pub url: String,
@@ -366,7 +368,7 @@ pub fn check_github_update_async(repo: String) -> Receiver<Result<UpdateInfo, St
                  'asset_name': exe_asset.get('name') if exe_asset else None\n\
              }}))"
         );
-        match Command::new("python").args(["-c", &py]).output() {
+        match Command::new(locate_python_exe()).args(["-c", &py]).output() {
             Ok(out) if out.status.success() => {
                 let s = String::from_utf8_lossy(&out.stdout);
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(s.trim()) {
@@ -423,7 +425,7 @@ pub fn apply_github_update_async(
                  f.write(r.read())",
             target_file.to_string_lossy()
         );
-        match Command::new("python").args(["-c", &py]).output() {
+        match Command::new(locate_python_exe()).args(["-c", &py]).output() {
             Ok(out) if out.status.success() => {
                 #[cfg(windows)]
                 {

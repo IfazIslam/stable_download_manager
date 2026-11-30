@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Installs Stable Download Manager from the latest GitHub Release (or local build).
 .EXAMPLE
@@ -89,7 +89,23 @@ if (-not $SkipPythonDeps) {
         Write-Host "Installing/updating Python dependencies (yt-dlp, imageio-ffmpeg)..." -ForegroundColor Cyan
         python -m pip install --quiet --upgrade yt-dlp imageio-ffmpeg
     } else {
-        Write-Host "Note: Python not found in PATH. Install Python 3.10+ and run: pip install yt-dlp imageio-ffmpeg" -ForegroundColor Yellow
+        Write-Host "Python not found — setting up isolated embedded runtime automatically..." -ForegroundColor Cyan
+        $PyDir = Join-Path $InstallDir "runtime\python"
+        New-Item -ItemType Directory -Force -Path $PyDir | Out-Null
+        $PyExe = Join-Path $PyDir "python.exe"
+        if (-not (Test-Path $PyExe)) {
+            $PyZip = Join-Path $env:TEMP "sdm_py312_embed.zip"
+            $GetPip = Join-Path $env:TEMP "sdm_get_pip.py"
+            Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip" -OutFile $PyZip -UseBasicParsing
+            Expand-Archive -Path $PyZip -DestinationPath $PyDir -Force
+            $Pth = Join-Path $PyDir "python312._pth"
+            if (Test-Path $Pth) { (Get-Content $Pth) -replace "#import site", "import site" | Set-Content $Pth }
+            Invoke-WebRequest -Uri "https://bootstrap.pypa.io/get-pip.py" -OutFile $GetPip -UseBasicParsing
+            & $PyExe $GetPip --no-warn-script-location
+            Remove-Item $PyZip, $GetPip -Force -ErrorAction SilentlyContinue
+        }
+        Write-Host "Installing yt-dlp & imageio-ffmpeg into embedded runtime..." -ForegroundColor Cyan
+        & $PyExe -m pip install --quiet --upgrade yt-dlp imageio-ffmpeg
     }
 }
 

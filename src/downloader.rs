@@ -161,7 +161,7 @@ impl DownloadManager {
         }
 
         let script_path = locate_downloader_script();
-        let mut cmd = Command::new("python");
+        let mut cmd = Command::new(locate_python_exe());
         cmd.arg(&script_path)
             .arg("--url")
             .arg(&item.url)
@@ -378,7 +378,7 @@ pub fn analyze_url_async(url: String) -> Receiver<Result<AnalyzeResult, String>>
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let script_path = locate_downloader_script();
-        let mut cmd = Command::new("python");
+        let mut cmd = Command::new(locate_python_exe());
         cmd.arg(&script_path)
             .arg("--analyze")
             .arg("--url")
@@ -485,6 +485,22 @@ pub fn send_windows_notification(title: String, message: String) {
             .creation_flags(CREATE_NO_WINDOW)
             .output();
     });
+}
+
+pub fn locate_python_exe() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let bundled = dir.join("runtime").join("python").join("python.exe");
+            if bundled.exists() {
+                return bundled;
+            }
+        }
+    }
+    let local_bundled = PathBuf::from("runtime").join("python").join("python.exe");
+    if local_bundled.exists() {
+        return local_bundled;
+    }
+    PathBuf::from("python")
 }
 
 fn locate_downloader_script() -> PathBuf {

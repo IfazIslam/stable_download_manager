@@ -283,10 +283,55 @@ fn run_install_pipeline(
         .output();
 
     if py_deps {
-        log("Checking Python yt-dlp & imageio-ffmpeg...");
-        let _ = Command::new("python")
-            .args(["-m", "pip", "install", "--quiet", "--upgrade", "yt-dlp", "imageio-ffmpeg"])
-            .output();
+        let sys_ok = Command::new("python")
+            .args(["-c", "import yt_dlp, imageio_ffmpeg"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+
+        if !sys_ok {
+            let sys_py_exists = Command::new("python")
+                .arg("--version")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+
+            if sys_py_exists {
+                log("Installing yt-dlp & imageio-ffmpeg...");
+                let _ = Command::new("python")
+                    .args(["-m", "pip", "install", "--quiet", "--upgrade", "yt-dlp", "imageio-ffmpeg"])
+                    .output();
+            } else {
+                log("Python not found — downloading isolated embedded runtime...");
+                let py_dir = target.join("runtime").join("python");
+                let _ = fs::create_dir_all(&py_dir);
+                let py_exe = py_dir.join("python.exe");
+                if !py_exe.exists() {
+                    let ps_embed = format!(
+                        "$pyDir = '{}'; \
+                         $pyZip = Join-Path $env:TEMP 'sdm_py312_embed.zip'; \
+                         $getPip = Join-Path $env:TEMP 'sdm_get_pip.py'; \
+                         Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip' -OutFile $pyZip -UseBasicParsing; \
+                         Expand-Archive -Path $pyZip -DestinationPath $pyDir -Force; \
+                         $pth = Join-Path $pyDir 'python312._pth'; \
+                         if (Test-Path $pth) {{ (Get-Content $pth) -replace '#import site','import site' | Set-Content $pth }}; \
+                         Invoke-WebRequest -Uri 'https://bootstrap.pypa.io/get-pip.py' -OutFile $getPip -UseBasicParsing; \
+                         & (Join-Path $pyDir 'python.exe') $getPip --no-warn-script-location; \
+                         Remove-Item $pyZip, $getPip -Force -ErrorAction SilentlyContinue",
+                        py_dir.to_string_lossy()
+                    );
+                    let _ = Command::new("powershell")
+                        .args(["-NoProfile", "-Command", &ps_embed])
+                        .output();
+                }
+                if py_exe.exists() {
+                    log("Installing yt-dlp & imageio-ffmpeg into embedded runtime...");
+                    let _ = Command::new(&py_exe)
+                        .args(["-m", "pip", "install", "--quiet", "--upgrade", "yt-dlp", "imageio-ffmpeg"])
+                        .output();
+                }
+            }
+        }
     }
 
     log("Installation complete!");
