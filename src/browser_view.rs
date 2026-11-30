@@ -19,6 +19,7 @@ pub enum BrowserViewAction {
 #[derive(Default)]
 pub struct BrowserViewState {
     pub status_message: Option<(String, bool)>,
+    pub detected_browser: Option<BrowserKind>,
 }
 
 fn themed_button(
@@ -159,7 +160,9 @@ pub fn render_browser_extensions_page(
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
 
-            let detected = detect_default_browser();
+            let detected = *state
+                .detected_browser
+                .get_or_insert_with(detect_default_browser);
             let engine_label = if detected.is_firefox_engine() {
                 "Firefox / Gecko Engine"
             } else if detected == BrowserKind::Default {

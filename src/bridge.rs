@@ -53,6 +53,8 @@ impl BrowserKind {
 pub fn detect_default_browser() -> BrowserKind {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         if let Ok(out) = Command::new("reg")
             .args([
                 "query",
@@ -60,6 +62,7 @@ pub fn detect_default_browser() -> BrowserKind {
                 "/v",
                 "ProgId",
             ])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
         {
             let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
@@ -112,8 +115,9 @@ pub fn install_extension_for_browser(kind: BrowserKind) -> Result<String, String
             let _ = cb.set_text(clean_manifest.clone());
         }
         launch_browser(resolved, "about:debugging#/runtime/this-firefox")?;
+        crate::downloader::open_download_folder(&ff_dir.to_string_lossy(), Some("manifest.json"));
         Ok(format!(
-            "Opened {} to Add-on Debugging and copied manifest path ({clean_manifest}) to clipboard. Click 'Load Temporary Add-on' and paste/select it.",
+            "Opened {} to Add-on Debugging and opened the extension folder. Click 'Load Temporary Add-on...' and select manifest.json (path copied).",
             resolved.label()
         ))
     } else {
@@ -130,24 +134,10 @@ pub fn install_extension_for_browser(kind: BrowserKind) -> Result<String, String
         } else {
             "chrome://extensions/"
         };
-        #[cfg(windows)]
-        {
-            let candidates = browser_exe_candidates(resolved);
-            if let Some(exe) = candidates.iter().find(|p| p.exists()) {
-                Command::new(exe)
-                    .arg(format!("--load-extension={clean_ch}"))
-                    .arg(target_url)
-                    .spawn()
-                    .map_err(|e| format!("Failed to launch {}: {e}", resolved.label()))?;
-                return Ok(format!(
-                    "Launched {} with Chromium extension ({clean_ch}). If Developer Mode is off, enable it and click 'Load unpacked' (path copied).",
-                    resolved.label()
-                ));
-            }
-        }
         launch_browser(resolved, target_url)?;
+        crate::downloader::open_download_folder(&clean_ch, None);
         Ok(format!(
-            "Opened {} extensions page and copied folder path ({clean_ch}) to clipboard.",
+            "Opened {} extensions page and the Chromium extension folder. Enable Developer Mode and click 'Load unpacked' (or drag & drop the folder).",
             resolved.label()
         ))
     }
@@ -368,7 +358,14 @@ pub fn check_github_update_async(repo: String) -> Receiver<Result<UpdateInfo, St
                  'asset_name': exe_asset.get('name') if exe_asset else None\n\
              }}))"
         );
-        match Command::new(locate_python_exe()).args(["-c", &py]).output() {
+        let mut cmd = Command::new(locate_python_exe());
+        cmd.args(["-c", &py]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        match cmd.output() {
             Ok(out) if out.status.success() => {
                 let s = String::from_utf8_lossy(&out.stdout);
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(s.trim()) {
@@ -425,7 +422,14 @@ pub fn apply_github_update_async(
                  f.write(r.read())",
             target_file.to_string_lossy()
         );
-        match Command::new(locate_python_exe()).args(["-c", &py]).output() {
+        let mut cmd = Command::new(locate_python_exe());
+        cmd.args(["-c", &py]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        match cmd.output() {
             Ok(out) if out.status.success() => {
                 #[cfg(windows)]
                 {
