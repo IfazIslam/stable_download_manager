@@ -2,6 +2,15 @@
 name = "stable_download_manager"
 version = "0.1.0"
 edition = "2024"
+default-run = "stable_download_manager"
+
+[[bin]]
+name = "stable_download_manager"
+path = "src/main.rs"
+
+[[bin]]
+name = "stable_download_manager_setup"
+path = "src/bin/setup.rs"
 
 [dependencies]
 arboard = "3"

@@ -54,7 +54,7 @@ pub struct AppSettings {
     pub accent_preset: AccentPreset,
     #[serde(default = "default_true")]
     pub colored_toolbar: bool,
-    #[serde(default)]
+    #[serde(default = "default_github_repo")]
     pub github_repo: String,
     #[serde(default)]
     pub browser_extensions: BrowserExtensionSettings,
@@ -81,7 +81,7 @@ impl Default for AppSettings {
             theme_mode: ThemeMode::Dark,
             accent_preset: AccentPreset::Blue,
             colored_toolbar: true,
-            github_repo: String::new(),
+            github_repo: default_github_repo(),
             browser_extensions: BrowserExtensionSettings::default(),
         }
     }
@@ -100,6 +100,10 @@ pub struct UserData {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_github_repo() -> String {
+    "IfazIslam/stable_download_manager".to_owned()
 }
 
 fn default_next_id() -> u64 {
@@ -172,6 +176,9 @@ impl LocalStore {
         let settings_file = PathBuf::from(&settings.user_data_dir).join("settings.json");
         if let Some(loaded_settings) = read_json::<AppSettings>(&settings_file) {
             settings = loaded_settings;
+        }
+        if settings.github_repo.trim().is_empty() {
+            settings.github_repo = default_github_repo();
         }
 
         let user_data_file = PathBuf::from(&settings.user_data_dir).join("user_data.json");

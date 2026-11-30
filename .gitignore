@@ -1,1 +1,6 @@
 /target/
+/dist/
+**/*.rs.bk
+scripts/__pycache__/
+**/*.pyc
+*.log

@@ -233,6 +233,13 @@ pub fn render_browser_extensions_page(
                         open_download_folder(&chromium_dir.to_string_lossy(), None);
                     }
                 });
+                ui.label(
+                    egui::RichText::new(
+                        "Guide: Open brave://extensions/ or chrome://extensions/ -> Enable Developer Mode -> Click 'Load unpacked' (or drag & drop the opened folder).",
+                    )
+                    .font(FontId::proportional(11.0))
+                    .color(p.text_muted),
+                );
             });
 
             section_frame(ui, "Firefox Engine (Zen Browser & Firefox)", Some(true), p, |ui| {
@@ -266,6 +273,13 @@ pub fn render_browser_extensions_page(
                         open_download_folder(&firefox_dir.to_string_lossy(), None);
                     }
                 });
+                ui.label(
+                    egui::RichText::new(
+                        "Guide: Open about:debugging#/runtime/this-firefox -> Click 'Load Temporary Add-on...' -> Select manifest.json inside the opened folder.",
+                    )
+                    .font(FontId::proportional(11.0))
+                    .color(p.text_muted),
+                );
             });
 
             section_frame(ui, "Local Device Bridge", None, p, |ui| {

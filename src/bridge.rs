@@ -433,11 +433,17 @@ pub fn apply_github_update_async(
                     let script = if asset_name.to_ascii_lowercase().ends_with(".zip") {
                         let extract_dir = stage_dir.join("extracted");
                         let ext_str = extract_dir.to_string_lossy().to_string();
+                        let exe_dir = exe_path
+                            .parent()
+                            .map(|p| p.to_string_lossy().to_string())
+                            .unwrap_or_default();
                         format!(
                             "@echo off\r\n\
                              timeout /t 2 /nobreak >nul\r\n\
                              powershell -NoProfile -Command \"Expand-Archive -Path '{file_str}' -DestinationPath '{ext_str}' -Force\"\r\n\
-                             for /r \"{ext_str}\" %%f in (*.exe) do copy /y \"%%f\" \"{exe_str}\" >nul\r\n\
+                             for /r \"{ext_str}\" %%f in (stable_download_manager.exe) do copy /y \"%%f\" \"{exe_str}\" >nul\r\n\
+                             if exist \"{ext_str}\\scripts\" xcopy /e /y /i \"{ext_str}\\scripts\" \"{exe_dir}\\scripts\" >nul\r\n\
+                             if exist \"{ext_str}\\extensions\" xcopy /e /y /i \"{ext_str}\\extensions\" \"{exe_dir}\\extensions\" >nul\r\n\
                              start \"\" \"{exe_str}\"\r\n"
                         )
                     } else {
