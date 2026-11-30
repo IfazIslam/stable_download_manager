@@ -1,8 +1,13 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Margin, Sense, Stroke,
@@ -137,6 +142,16 @@ impl SetupApp {
     }
 }
 
+fn hidden_cmd(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 fn default_program_dir() -> String {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         PathBuf::from(local)
@@ -188,34 +203,48 @@ fn run_install_pipeline(
 
     let setup_exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let source_dir = setup_exe.parent().unwrap_or_else(|| Path::new("."));
-    let local_app_exe = source_dir.join("stable_download_manager.exe");
-    let local_zip = source_dir.join("StableDownloadManager-win64.zip");
+    let local_app_exe = [
+        source_dir.join("stable_download_manager.exe"),
+        PathBuf::from("target").join("release").join("stable_download_manager.exe"),
+    ]
+    .into_iter()
+    .find(|p| p.exists());
+    let local_zip = [
+        source_dir.join("StableDownloadManager-win64.zip"),
+        PathBuf::from("dist").join("StableDownloadManager-win64.zip"),
+    ]
+    .into_iter()
+    .find(|p| p.exists());
 
-    if local_app_exe.exists() {
+    if let Some(app_src) = local_app_exe {
         log("Copying local application files...");
-        fs::copy(&local_app_exe, target.join("stable_download_manager.exe"))
+        fs::copy(&app_src, target.join("stable_download_manager.exe"))
             .map_err(|e| format!("Failed to copy executable: {e}"))?;
+        let base = app_src.parent().unwrap_or(source_dir);
         for folder in ["scripts", "extensions"] {
-            let src_f = source_dir.join(folder);
+            let src_f = if base.join(folder).exists() {
+                base.join(folder)
+            } else {
+                PathBuf::from(folder)
+            };
             if src_f.exists() {
                 copy_dir_recursive(&src_f, &target.join(folder))
                     .map_err(|e| format!("Failed to copy {folder}: {e}"))?;
             }
         }
-    } else if local_zip.exists() {
+    } else if let Some(zip_src) = local_zip {
         log("Extracting local release package...");
         let ps_unzip = format!(
             "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
-            local_zip.to_string_lossy(),
+            zip_src.to_string_lossy(),
             target.to_string_lossy()
         );
-        let out = Command::new("powershell")
+        let out = hidden_cmd("powershell")
             .args(["-NoProfile", "-Command", &ps_unzip])
             .output()
             .map_err(|e| format!("Failed to extract local ZIP: {e}"))?;
         if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(format!("Local ZIP extraction failed: {err}"));
+            return Err("Could not extract the local release ZIP package.".to_owned());
         }
     } else {
         log("Downloading latest release package from GitHub...");
@@ -227,13 +256,16 @@ fn run_install_pipeline(
             zip_path.to_string_lossy(),
             target.to_string_lossy()
         );
-        let out = Command::new("powershell")
+        let out = hidden_cmd("powershell")
             .args(["-NoProfile", "-Command", &ps_dl])
             .output()
-            .map_err(|e| format!("Failed to run PowerShell downloader: {e}"))?;
+            .map_err(|e| format!("Failed to run downloader: {e}"))?;
         if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(format!("GitHub download failed: {err}"));
+            return Err(
+                "No local package found and no published GitHub Release is available yet.\n\
+                 Run setup from the dist\\ folder or publish a v* release on GitHub first."
+                    .to_owned(),
+            );
         }
         let _ = fs::remove_file(&zip_path);
     }
@@ -259,7 +291,7 @@ fn run_install_pipeline(
             uninst_exe.to_string_lossy(),
             target.to_string_lossy()
         );
-        let _ = Command::new("powershell")
+        let _ = hidden_cmd("powershell")
             .args(["-NoProfile", "-Command", &ps])
             .output();
     }
@@ -274,7 +306,7 @@ fn run_install_pipeline(
             app_exe.to_string_lossy(),
             target.to_string_lossy()
         );
-        let _ = Command::new("powershell")
+        let _ = hidden_cmd("powershell")
             .args(["-NoProfile", "-Command", &ps])
             .output();
     }
@@ -294,19 +326,19 @@ fn run_install_pipeline(
         target.to_string_lossy(),
         uninst_exe.to_string_lossy()
     );
-    let _ = Command::new("powershell")
+    let _ = hidden_cmd("powershell")
         .args(["-NoProfile", "-Command", &reg_ps])
         .output();
 
     if py_deps {
-        let sys_ok = Command::new("python")
+        let sys_ok = hidden_cmd("python")
             .args(["-c", "import yt_dlp, imageio_ffmpeg"])
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false);
 
         if !sys_ok {
-            let sys_py_exists = Command::new("python")
+            let sys_py_exists = hidden_cmd("python")
                 .arg("--version")
                 .output()
                 .map(|o| o.status.success())
@@ -314,7 +346,7 @@ fn run_install_pipeline(
 
             if sys_py_exists {
                 log("Installing yt-dlp & imageio-ffmpeg...");
-                let _ = Command::new("python")
+                let _ = hidden_cmd("python")
                     .args(["-m", "pip", "install", "--quiet", "--upgrade", "yt-dlp", "imageio-ffmpeg"])
                     .output();
             } else {
@@ -336,13 +368,13 @@ fn run_install_pipeline(
                          Remove-Item $pyZip, $getPip -Force -ErrorAction SilentlyContinue",
                         py_dir.to_string_lossy()
                     );
-                    let _ = Command::new("powershell")
+                    let _ = hidden_cmd("powershell")
                         .args(["-NoProfile", "-Command", &ps_embed])
                         .output();
                 }
                 if py_exe.exists() {
                     log("Installing yt-dlp & imageio-ffmpeg into embedded runtime...");
-                    let _ = Command::new(&py_exe)
+                    let _ = hidden_cmd(&py_exe.to_string_lossy())
                         .args(["-m", "pip", "install", "--quiet", "--upgrade", "yt-dlp", "imageio-ffmpeg"])
                         .output();
                 }
@@ -364,7 +396,7 @@ fn run_uninstall_pipeline(
     };
 
     log("Stopping running application if open...");
-    let _ = Command::new("taskkill")
+    let _ = hidden_cmd("taskkill")
         .args(["/F", "/IM", "stable_download_manager.exe"])
         .output();
 
@@ -376,7 +408,7 @@ fn run_uninstall_pipeline(
         if (Test-Path $dt) { Remove-Item $dt -Force }; \
         $key = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\StableDownloadManager'; \
         if (Test-Path $key) { Remove-Item $key -Force }";
-    let _ = Command::new("powershell")
+    let _ = hidden_cmd("powershell")
         .args(["-NoProfile", "-Command", ps])
         .output();
 
@@ -394,7 +426,7 @@ fn run_uninstall_pipeline(
         log("Scheduling removal of program files...");
         let target_str = target.to_string_lossy().to_string();
         let cleanup = format!("timeout /t 2 /nobreak >nul & rmdir /s /q \"{target_str}\"");
-        let _ = Command::new("cmd").args(["/c", &cleanup]).spawn();
+        let _ = hidden_cmd("cmd").args(["/c", &cleanup]).spawn();
     }
 
     log("Uninstall complete!");
