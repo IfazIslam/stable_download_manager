@@ -327,6 +327,7 @@ pub struct UpdateInfo {
     pub release_notes: String,
     pub download_url: Option<String>,
     pub asset_name: Option<String>,
+    #[allow(dead_code)]
     pub html_url: String,
 }
 
@@ -345,18 +346,19 @@ pub fn check_github_update_async(repo: String) -> Receiver<Result<UpdateInfo, St
         let api_url = format!("https://api.github.com/repos/{cleaned}/releases/latest");
         let py = format!(
             "import json, urllib.request\n\
-             req = urllib.request.Request({api_url:?}, headers={{'User-Agent': 'StableDownloadManager'}})\n\
-             with urllib.request.urlopen(req, timeout=12) as r:\n\
-                 data = json.loads(r.read().decode('utf-8'))\n\
-             assets = data.get('assets') or []\n\
-             exe_asset = next((a for a in assets if a.get('name','').lower().endswith(('.exe','.zip'))), assets[0] if assets else None)\n\
-             print(json.dumps({{\n\
-                 'tag': data.get('tag_name') or '',\n\
-                 'notes': (data.get('body') or '')[:600],\n\
-                 'html_url': data.get('html_url') or '',\n\
-                 'dl_url': exe_asset.get('browser_download_url') if exe_asset else None,\n\
-                 'asset_name': exe_asset.get('name') if exe_asset else None\n\
-             }}))"
+req = urllib.request.Request({api_url:?}, headers={{'User-Agent': 'StableDownloadManager'}})\n\
+resp = urllib.request.urlopen(req, timeout=12)\n\
+data = json.loads(resp.read().decode('utf-8'))\n\
+resp.close()\n\
+assets = data.get('assets') or []\n\
+exe_asset = next((a for a in assets if a.get('name','').lower().endswith(('.exe','.zip'))), assets[0] if assets else None)\n\
+print(json.dumps({{\n\
+'tag': data.get('tag_name') or '',\n\
+'notes': (data.get('body') or '')[:600],\n\
+'html_url': data.get('html_url') or '',\n\
+'dl_url': exe_asset.get('browser_download_url') if exe_asset else None,\n\
+'asset_name': exe_asset.get('name') if exe_asset else None\n\
+}}))"
         );
         let mut cmd = Command::new(locate_python_exe());
         cmd.args(["-c", &py]);
@@ -417,9 +419,12 @@ pub fn apply_github_update_async(
 
         let py = format!(
             "import urllib.request\n\
-             req = urllib.request.Request({dl_url:?}, headers={{'User-Agent': 'StableDownloadManager'}})\n\
-             with urllib.request.urlopen(req, timeout=60) as r, open({:?}, 'wb') as f:\n\
-                 f.write(r.read())",
+req = urllib.request.Request({dl_url:?}, headers={{'User-Agent': 'StableDownloadManager'}})\n\
+resp = urllib.request.urlopen(req, timeout=60)\n\
+f = open({:?}, 'wb')\n\
+f.write(resp.read())\n\
+f.close()\n\
+resp.close()",
             target_file.to_string_lossy()
         );
         let mut cmd = Command::new(locate_python_exe());

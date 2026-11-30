@@ -19,9 +19,16 @@ fn main() -> eframe::Result {
     let store = LocalStore::load();
     let initial_theme = store.settings.theme_mode;
 
+    let icon = egui::IconData {
+        rgba: include_bytes!("../assets/icon64.rgba").to_vec(),
+        width: 64,
+        height: 64,
+    };
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Stable Download Manager")
+            .with_icon(icon)
             .with_decorations(false)
             .with_transparent(true)
             .with_resizable(false)

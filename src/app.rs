@@ -10,8 +10,8 @@ use eframe::egui::{
 };
 
 use crate::bridge::{
-    apply_github_update_async, check_github_update_async, launch_browser, start_local_bridge,
-    BrowserKind, CapturedDownload, UpdateInfo,
+    apply_github_update_async, check_github_update_async, start_local_bridge, CapturedDownload,
+    UpdateInfo,
 };
 use crate::browser_view::{render_browser_extensions_page, BrowserViewAction, BrowserViewState};
 use crate::config::{LocalStore, SyncState};
@@ -112,6 +112,7 @@ pub struct DownloadManagerApp {
     update_apply_rx: Option<Receiver<Result<String, String>>>,
     update_info: Option<UpdateInfo>,
     update_status: Option<(String, bool)>,
+    logo_texture: Option<egui::TextureHandle>,
     notification_banner: Option<(String, String, Option<String>, Instant)>,
 }
 
@@ -157,7 +158,21 @@ impl DownloadManagerApp {
             update_apply_rx: None,
             update_info: None,
             update_status: None,
+            logo_texture: None,
             notification_banner: None,
+        }
+    }
+
+    fn paint_app_logo(&self, painter: &egui::Painter, rect: Rect, p: &ThemePalette) {
+        if let Some(tex) = &self.logo_texture {
+            painter.image(
+                tex.id(),
+                rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        } else {
+            draw_logo(painter, rect, p);
         }
     }
 
@@ -864,7 +879,7 @@ impl DownloadManagerApp {
                     Pos2::new(rect.left() + 14.0, rect.center().y - 10.0),
                     Vec2::splat(20.0),
                 );
-                draw_logo(ui.painter(), logo_rect, &p);
+                self.paint_app_logo(ui.painter(), logo_rect, &p);
 
                 let menu_start_x = logo_rect.right() + 10.0;
                 let mut left_end_x = menu_start_x;
@@ -1339,7 +1354,7 @@ impl DownloadManagerApp {
                 }
                 HelpModal::Updates => {
                     ui.label(
-                        egui::RichText::new("Check for Updates (GitHub)")
+                        egui::RichText::new("Check for Updates")
                             .font(FontId::proportional(16.0))
                             .strong()
                             .color(p.accent_primary),
@@ -1353,25 +1368,10 @@ impl DownloadManagerApp {
                         .font(FontId::proportional(12.5))
                         .color(p.text_primary),
                     );
-                    ui.label(
-                        egui::RichText::new("GitHub Repository (owner/repo):")
-                            .font(FontId::proportional(12.0))
-                            .color(p.text_muted),
-                    );
-                    let resp = Self::material_text_input(
-                        ui,
-                        &mut self.store.settings.github_repo,
-                        "e.g. username/stable_download_manager",
-                        ui.available_width(),
-                        &p,
-                    );
-                    if resp.changed() {
-                        self.store.mark_dirty();
-                    }
 
                     if self.update_check_rx.is_some() {
                         ui.label(
-                            egui::RichText::new("Checking GitHub releases...")
+                            egui::RichText::new("Checking for updates...")
                                 .font(FontId::proportional(12.0))
                                 .color(p.status_warn),
                         );
@@ -1407,38 +1407,30 @@ impl DownloadManagerApp {
                                     );
                                 });
                         }
-                        ui.horizontal(|ui| {
-                            if !latest_clean.is_empty() && latest_clean != current {
-                                if let (Some(dl_url), Some(asset_name)) =
-                                    (info.download_url.clone(), info.asset_name.clone())
+                        if !latest_clean.is_empty() && latest_clean != current {
+                            if let (Some(dl_url), Some(asset_name)) =
+                                (info.download_url.clone(), info.asset_name.clone())
+                            {
+                                if Self::small_inline_button(
+                                    ui,
+                                    "Download & Update Now",
+                                    true,
+                                    &p,
+                                )
+                                .clicked()
                                 {
-                                    if Self::small_inline_button(
-                                        ui,
-                                        "Download & Update Now",
-                                        true,
-                                        &p,
-                                    )
-                                    .clicked()
-                                    {
-                                        self.update_apply_rx = Some(apply_github_update_async(
-                                            dl_url,
-                                            asset_name,
-                                            self.store.settings.temp_dir.clone(),
-                                        ));
-                                    }
+                                    self.update_apply_rx = Some(apply_github_update_async(
+                                        dl_url,
+                                        asset_name,
+                                        self.store.settings.temp_dir.clone(),
+                                    ));
                                 }
                             }
-                            if !info.html_url.is_empty()
-                                && Self::small_inline_button(ui, "Open on GitHub", false, &p)
-                                    .clicked()
-                            {
-                                let _ = launch_browser(BrowserKind::Default, &info.html_url);
-                            }
-                        });
+                        }
                     }
 
                     ui.horizontal(|ui| {
-                        if Self::small_inline_button(ui, "Check Now", true, &p).clicked()
+                        if Self::small_inline_button(ui, "Check Again", false, &p).clicked()
                             && self.update_check_rx.is_none()
                         {
                             self.update_status = None;
@@ -3318,6 +3310,16 @@ impl eframe::App for DownloadManagerApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.logo_texture.is_none() {
+            let rgba = include_bytes!("../assets/icon64.rgba");
+            let img = egui::ColorImage::from_rgba_unmultiplied([64, 64], rgba);
+            self.logo_texture = Some(ctx.load_texture(
+                "sdm_app_logo",
+                img,
+                egui::TextureOptions::LINEAR,
+            ));
+        }
+
         while let Ok(cap) = self.bridge_rx.try_recv() {
             self.open_captured_download(cap, ctx);
         }

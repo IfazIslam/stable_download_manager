@@ -661,9 +661,15 @@ impl eframe::App for SetupApp {
 }
 
 fn main() -> eframe::Result {
+    let icon = egui::IconData {
+        rgba: include_bytes!("../../assets/icon64.rgba").to_vec(),
+        width: 64,
+        height: 64,
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Stable Download Manager Setup")
+            .with_icon(icon)
             .with_inner_size([540.0, 380.0])
             .with_resizable(false),
         ..Default::default()
