@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Stable Download Manager</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <div class="brand">
+        <div class="badge">
+          <svg viewBox="0 0 24 24"><path d="M12 3a1 1 0 0 1 1 1v8.59l2.3-2.3a1 1 0 1 1 1.4 1.42l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.42L11 12.59V4a1 1 0 0 1 1-1zm-7 14a1 1 0 0 1 1 1v1h12v-1a1 1 0 1 1 2 0v2a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1z"/></svg>
+        </div>
+        <div class="title">Stable Downloader</div>
+      </div>
+      <div id="status" class="status offline">Offline</div>
+    </div>
+
+    <label class="label" for="urlInput">YouTube, Facebook, Instagram, or File URL</label>
+    <input id="urlInput" type="url" placeholder="https://..." />
+
+    <div class="row">
+      <button id="pasteBtn" class="btn primary">Paste &amp; Send</button>
+      <button id="sendBtn" class="btn">Send URL</button>
+    </div>
+
+    <div class="row">
+      <button id="tabBtn" class="btn subtle">Grab Current Tab</button>
+    </div>
+
+    <label class="toggle">
+      <span>Auto-intercept browser downloads</span>
+      <span class="switch">
+        <input id="interceptToggle" type="checkbox" checked />
+        <span class="slider"></span>
+      </span>
+    </label>
+
+    <div id="feedback" class="feedback"></div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
