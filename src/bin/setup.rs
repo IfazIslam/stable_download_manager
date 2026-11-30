@@ -189,6 +189,7 @@ fn run_install_pipeline(
     let setup_exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let source_dir = setup_exe.parent().unwrap_or_else(|| Path::new("."));
     let local_app_exe = source_dir.join("stable_download_manager.exe");
+    let local_zip = source_dir.join("StableDownloadManager-win64.zip");
 
     if local_app_exe.exists() {
         log("Copying local application files...");
@@ -200,6 +201,21 @@ fn run_install_pipeline(
                 copy_dir_recursive(&src_f, &target.join(folder))
                     .map_err(|e| format!("Failed to copy {folder}: {e}"))?;
             }
+        }
+    } else if local_zip.exists() {
+        log("Extracting local release package...");
+        let ps_unzip = format!(
+            "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
+            local_zip.to_string_lossy(),
+            target.to_string_lossy()
+        );
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ps_unzip])
+            .output()
+            .map_err(|e| format!("Failed to extract local ZIP: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("Local ZIP extraction failed: {err}"));
         }
     } else {
         log("Downloading latest release package from GitHub...");
