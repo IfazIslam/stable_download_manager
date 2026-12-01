@@ -999,9 +999,9 @@ pub fn render_settings_page(
                         if themed_button(ui, "Clear Download List", false, true, p).clicked() {
                             action = SettingsAction::ClearDownloadList;
                         }
-                        let kb = store.cache_bytes as f64 / 1024.0;
+                        let mb = store.cache_bytes as f64 / (1024.0 * 1024.0);
                         ui.label(
-                            egui::RichText::new(format!("Used: {kb:.1} KB"))
+                            egui::RichText::new(format!("Used: {mb:.2} MB"))
                                 .font(FontId::proportional(11.0))
                                 .color(p.text_muted),
                         );
@@ -1083,7 +1083,7 @@ pub fn render_settings_page(
                 |ui| {
                     let dl_count = store.user_data.downloads.len();
                     let hist_count = store.user_data.action_history.len();
-                    let cache_kb = store.cache_bytes as f64 / 1024.0;
+                    let cache_mb = store.cache_bytes as f64 / (1024.0 * 1024.0);
                     let sync_txt = match store.sync_state {
                         SyncState::Synced => "Synced",
                         SyncState::Pending => "Pending",
@@ -1094,7 +1094,7 @@ pub fn render_settings_page(
                         for (idx, (lbl, val)) in [
                             ("Downloads", format!("{dl_count}")),
                             ("History Events", format!("{hist_count}")),
-                            ("Cache Used", format!("{cache_kb:.1} KB")),
+                            ("Cache Used", format!("{cache_mb:.2} MB")),
                             ("Store State", sync_txt.to_owned()),
                         ]
                         .into_iter()

@@ -87,8 +87,7 @@ impl DownloadItem {
         let raw = self.raw_progress_fraction();
         match self.status {
             DownloadStatus::Completed => 1.0,
-            DownloadStatus::Downloading => self.smooth_progress.max(raw).clamp(0.0, 1.0),
-            _ => raw,
+            _ => self.smooth_progress.max(raw).clamp(0.0, 1.0),
         }
     }
 

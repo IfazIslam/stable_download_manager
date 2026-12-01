@@ -3029,7 +3029,7 @@ impl DownloadManagerApp {
                 .with_maximize_button(false)
                 .with_position(if is_mini { mini_pos } else { init_pos })
                 .with_decorations(false)
-                .with_transparent(false);
+                .with_transparent(true);
             if is_topmost {
                 builder = builder.with_window_level(egui::WindowLevel::AlwaysOnTop);
             }
@@ -3277,9 +3277,11 @@ fn render_deferred_popup(
     }
 
     #[cfg(windows)]
-    if !already_rounded && vp_ctx.input(|i| i.viewport().focused) == Some(true) {
+    if !already_rounded {
         apply_win11_rounded_corners();
-        shared.lock().unwrap().rounded.insert(dl_id);
+        if vp_ctx.input(|i| i.viewport().focused) == Some(true) {
+            shared.lock().unwrap().rounded.insert(dl_id);
+        }
     }
 
     if is_mini {
@@ -3366,7 +3368,16 @@ fn render_deferred_popup(
         .frame(Frame::NONE)
         .show(vp_ctx, |ui| {
             let rect = ui.max_rect();
-            ui.painter().rect_filled(rect, CornerRadius::ZERO, p.bg_toolbar);
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius {
+                    nw: WINDOW_CORNER_RADIUS,
+                    ne: WINDOW_CORNER_RADIUS,
+                    sw: 0,
+                    se: 0,
+                },
+                p.bg_toolbar,
+            );
 
             let logo_rect = Rect::from_min_size(
                 Pos2::new(rect.left() + 14.0, rect.center().y - 9.0),
@@ -3490,33 +3501,18 @@ fn render_deferred_popup(
     // Absolute bottom edge progress bar line
     if !is_opt_tab {
         egui::TopBottomPanel::bottom(format!("popup_prog_bottom_{dl_id}"))
-            .exact_height(5.0)
-            .frame(Frame::NONE)
+            .exact_height(6.0)
+            .frame(Frame::NONE.fill(p.bg_window))
             .show(vp_ctx, |ui| {
-                let r = ui.max_rect();
-                ui.painter().rect_filled(r, CornerRadius::ZERO, p.progress_track);
-                let fill_w = (r.width() * frac.clamp(0.0, 1.0)).max(0.0);
-                if fill_w > 0.5 {
-                    let fill_r = Rect::from_min_max(r.min, Pos2::new(r.left() + fill_w, r.max.y));
-                    ui.painter().rect_filled(fill_r, CornerRadius::ZERO, bar_col);
-                    if item.status == DownloadStatus::Downloading && !is_dragging_vp {
-                        let t = ui.input(|i| i.time) as f32;
-                        let sweep = (t * 1.15) % 1.4 - 0.2;
-                        let sh_w = (r.width() * 0.18).max(28.0);
-                        let sh_l = (r.left() + r.width() * sweep).max(fill_r.left());
-                        let sh_r = (sh_l + sh_w).min(fill_r.right());
-                        if sh_r > sh_l {
-                            ui.painter().rect_filled(
-                                Rect::from_min_max(
-                                    Pos2::new(sh_l, r.top()),
-                                    Pos2::new(sh_r, r.bottom()),
-                                ),
-                                CornerRadius::ZERO,
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 72),
-                            );
-                        }
-                    }
-                }
+                let r = ui.max_rect().shrink2(Vec2::new(10.0, 1.0));
+                draw_animated_progress_bar(
+                    ui,
+                    r,
+                    frac,
+                    item.status == DownloadStatus::Downloading && !is_dragging_vp,
+                    bar_col,
+                    &p,
+                );
             });
     }
 
@@ -3524,6 +3520,12 @@ fn render_deferred_popup(
         .frame(
             Frame::NONE
                 .fill(p.bg_window)
+                .corner_radius(CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: WINDOW_CORNER_RADIUS,
+                    se: WINDOW_CORNER_RADIUS,
+                })
                 .inner_margin(Margin::same(10)),
         )
         .show(vp_ctx, |ui| {
