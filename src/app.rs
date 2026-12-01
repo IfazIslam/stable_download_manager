@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -107,9 +107,7 @@ pub struct DownloadManagerApp {
     open_download_windows: Vec<u64>,
     popup_topmost_until: HashMap<u64, Instant>,
     rounded_popups: HashSet<u64>,
-    popup_options_tab: HashSet<u64>,
-    popup_positions: HashMap<u64, Pos2>,
-    popup_mini_mode: HashSet<u64>,
+    popup_shared: Arc<Mutex<PopupSharedState>>,
     main_topmost_until: Option<Instant>,
     properties_modal_id: Option<u64>,
     delete_confirm_id: Option<u64>,
@@ -160,9 +158,7 @@ impl DownloadManagerApp {
             open_download_windows: Vec::new(),
             popup_topmost_until: HashMap::new(),
             rounded_popups: HashSet::new(),
-            popup_options_tab: HashSet::new(),
-            popup_positions: HashMap::new(),
-            popup_mini_mode: HashSet::new(),
+            popup_shared: Arc::new(Mutex::new(PopupSharedState::default())),
             main_topmost_until: None,
             properties_modal_id: None,
             delete_confirm_id: None,
@@ -2912,48 +2908,78 @@ impl DownloadManagerApp {
         let p = self.palette();
         let segments = self.store.settings.segments_per_download;
         let ids = self.open_download_windows.clone();
+
         let mut to_close = Vec::new();
         let mut to_stop = Vec::new();
         let mut to_resume = Vec::new();
         let mut to_open_folder: Option<(String, Option<String>)> = None;
 
-        for (idx, dl_id) in ids.iter().copied().enumerate() {
-            let Some(item) = self
-                .store
-                .user_data
-                .downloads
-                .iter()
-                .find(|d| d.id == dl_id)
-                .cloned()
-            else {
-                to_close.push(dl_id);
-                continue;
-            };
+        // 1. Drain commands from deferred popup threads & sync state
+        if let Ok(mut sh) = self.popup_shared.lock() {
+            for cmd in sh.cmds.drain(..) {
+                match cmd {
+                    PopupCmd::Close(id) => to_close.push(id),
+                    PopupCmd::Stop(id) => to_stop.push(id),
+                    PopupCmd::Resume(id) => to_resume.push(id),
+                    PopupCmd::OpenFolder(d, f) => to_open_folder = Some((d, f)),
+                }
+            }
+            if sh.settings_dirty {
+                let prev_sd = self.store.settings.shutdown_on_finish;
+                self.store.settings.speed_limit_enabled = sh.speed_limit_enabled;
+                self.store.settings.speed_limit_value = sh.speed_limit_value;
+                self.store.settings.speed_limit_mbps = sh.speed_limit_mbps;
+                self.store.settings.shutdown_on_finish = sh.shutdown_on_finish;
+                if !prev_sd && sh.shutdown_on_finish {
+                    crate::downloader::prompt_admin_permission_if_needed();
+                }
+                sh.settings_dirty = false;
+                self.store.mark_dirty();
+            } else {
+                sh.speed_limit_enabled = self.store.settings.speed_limit_enabled;
+                sh.speed_limit_value = self.store.settings.speed_limit_value;
+                sh.speed_limit_mbps = self.store.settings.speed_limit_mbps;
+                sh.shutdown_on_finish = self.store.settings.shutdown_on_finish;
+            }
+            sh.palette = p;
+            sh.items.clear();
+            for &id in &ids {
+                if let Some(item) = self.store.user_data.downloads.iter().find(|d| d.id == id) {
+                    sh.items.insert(id, item.clone());
+                } else {
+                    to_close.push(id);
+                }
+            }
+            sh.topmost_until = self.popup_topmost_until.clone();
+        }
 
+        let monitor_sz = ctx.input(|i| i.viewport().monitor_size);
+        let main_outer = ctx.input(|i| i.viewport().outer_rect);
+
+        // 2. Register independent deferred viewports so minimizing main window never stalls them
+        for (idx, dl_id) in ids.iter().copied().enumerate() {
             let offset = (idx as f32) * 24.0;
-            let init_pos = *self.popup_positions.entry(dl_id).or_insert_with(|| {
-                ctx.input(|i| i.viewport().outer_rect)
-                    .map(|r| {
-                        Pos2::new(
-                            r.center().x - 270.0 + offset,
-                            r.center().y - 102.0 + offset,
-                        )
-                    })
-                    .unwrap_or(Pos2::new(260.0 + offset, 180.0 + offset))
-            });
-            let is_mini = self.popup_mini_mode.contains(&dl_id);
-            let mini_pos = ctx
-                .input(|i| i.viewport().monitor_size)
+            let (init_pos, is_mini, is_topmost) = {
+                let mut sh = self.popup_shared.lock().unwrap();
+                let pos = *sh.positions.entry(dl_id).or_insert_with(|| {
+                    main_outer
+                        .map(|r| Pos2::new(r.center().x - 270.0 + offset, r.center().y - 102.0 + offset))
+                        .unwrap_or(Pos2::new(260.0 + offset, 180.0 + offset))
+                });
+                let mini = sh.mini_mode.contains(&dl_id);
+                let top = mini
+                    || sh
+                        .topmost_until
+                        .get(&dl_id)
+                        .map(|u| Instant::now() < *u)
+                        .unwrap_or(false);
+                (pos, mini, top)
+            };
+            let mini_pos = monitor_sz
                 .map(|m| Pos2::new((m.x - 308.0).max(16.0), (m.y - 96.0).max(16.0)))
                 .unwrap_or(Pos2::new(960.0, 620.0));
 
             let vp_id = egui::ViewportId::from_hash_of(("dl_popup_win", dl_id));
-            let is_topmost = is_mini
-                || self
-                    .popup_topmost_until
-                    .get(&dl_id)
-                    .map(|until| Instant::now() < *until)
-                    .unwrap_or(false);
             let mut builder = egui::ViewportBuilder::default()
                 .with_title("Download Progress")
                 .with_inner_size(if is_mini { [292.0, 44.0] } else { [540.0, 204.0] })
@@ -2966,555 +2992,11 @@ impl DownloadManagerApp {
                 builder = builder.with_window_level(egui::WindowLevel::AlwaysOnTop);
             }
 
-            let already_rounded = self.rounded_popups.contains(&dl_id);
-            let mut mark_rounded = false;
-
-            ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, _class| {
-                if vp_ctx.input(|i| i.viewport().close_requested()) {
-                    to_close.push(dl_id);
-                }
-                if is_topmost {
-                    vp_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
-                        egui::WindowLevel::AlwaysOnTop,
-                    ));
-                } else if self.popup_topmost_until.remove(&dl_id).is_some() {
-                    vp_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
-                        egui::WindowLevel::Normal,
-                    ));
-                }
-
-                #[cfg(windows)]
-                if !already_rounded && vp_ctx.input(|i| i.viewport().focused) == Some(true) {
-                    apply_win11_rounded_corners();
-                    mark_rounded = true;
-                }
-
-                if is_mini {
-                    vp_ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(mini_pos));
-                    vp_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(
-                        292.0, 44.0,
-                    )));
-                    vp_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
-                        egui::WindowLevel::AlwaysOnTop,
-                    ));
-                    if item.status == DownloadStatus::Downloading {
-                        vp_ctx.request_repaint_after(Duration::from_millis(8));
-                    }
-                    egui::CentralPanel::default()
-                        .frame(
-                            Frame::NONE
-                                .fill(p.bg_elevated)
-                                .inner_margin(Margin::symmetric(10, 6)),
-                        )
-                        .show(vp_ctx, |ui| {
-                            let full_r = ui.max_rect();
-                            let click_r = ui.interact(
-                                full_r,
-                                ui.id().with(("mini_expand", dl_id)),
-                                Sense::click(),
-                            );
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 4.0;
-                                ui.horizontal(|ui| {
-                                    let name = item.filename.as_deref().unwrap_or(&item.title);
-                                    ui.add_sized(
-                                        Vec2::new(165.0, 16.0),
-                                        egui::Label::new(
-                                            egui::RichText::new(name)
-                                                .font(FontId::proportional(11.0))
-                                                .color(p.text_primary),
-                                        )
-                                        .truncate(),
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            let pct = (item.progress_fraction() * 100.0)
-                                                .clamp(0.0, 100.0);
-                                            ui.label(
-                                                egui::RichText::new(format!(
-                                                    "{pct:.0}% • {}",
-                                                    format_speed(item.speed_bps)
-                                                ))
-                                                .font(FontId::proportional(10.5))
-                                                .color(p.accent_primary),
-                                            );
-                                        },
-                                    );
-                                });
-                                let (bar_r, _) = ui.allocate_exact_size(
-                                    Vec2::new(ui.available_width(), 4.0),
-                                    Sense::hover(),
-                                );
-                                draw_animated_progress_bar(
-                                    ui,
-                                    bar_r,
-                                    item.progress_fraction(),
-                                    item.status == DownloadStatus::Downloading,
-                                    p.accent_primary,
-                                    &p,
-                                );
-                            });
-                            if click_r
-                                .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text("Click to expand")
-                                .clicked()
-                            {
-                                self.popup_mini_mode.remove(&dl_id);
-                                vp_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(
-                                    Vec2::new(540.0, 204.0),
-                                ));
-                                vp_ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
-                                    init_pos,
-                                ));
-                            }
-                        });
-                    return;
-                }
-
-                if let Some(outer) = vp_ctx.input(|i| i.viewport().outer_rect) {
-                    self.popup_positions.insert(dl_id, outer.min);
-                }
-
-                egui::TopBottomPanel::top(format!("popup_title_{dl_id}"))
-                    .exact_height(36.0)
-                    .frame(Frame::NONE)
-                    .show(vp_ctx, |ui| {
-                        let rect = ui.max_rect();
-                        ui.painter().rect_filled(rect, CornerRadius::ZERO, p.bg_toolbar);
-
-                        let logo_rect = Rect::from_min_size(
-                            Pos2::new(rect.left() + 14.0, rect.center().y - 9.0),
-                            Vec2::splat(18.0),
-                        );
-                        draw_logo(ui.painter(), logo_rect, &p);
-
-                        let right_rect = Rect::from_min_max(
-                            Pos2::new(rect.right() - 88.0, rect.top()),
-                            Pos2::new(rect.right() - 12.0, rect.bottom()),
-                        );
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.spacing_mut().item_spacing.x = 7.0;
-                                    if Self::macos_traffic_button(ui, true).clicked() {
-                                        to_close.push(dl_id);
-                                    }
-                                    if Self::macos_traffic_button(ui, false).clicked() {
-                                        vp_ctx.send_viewport_cmd(
-                                            egui::ViewportCommand::Minimized(true),
-                                        );
-                                    }
-                                    // Mini-mode compact bar button right beside Minimize
-                                    let (mini_r, mini_resp) =
-                                        ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
-                                    let m_hov = anim_hover(vp_ctx, mini_resp.id, mini_resp.hovered());
-                                    ui.painter().circle_filled(
-                                        mini_r.center(),
-                                        6.0,
-                                        lerp_color(p.accent_soft, p.accent_primary, m_hov * 0.7),
-                                    );
-                                    ui.painter().rect_filled(
-                                        Rect::from_center_size(
-                                            Pos2::new(mini_r.center().x + 1.5, mini_r.center().y + 1.5),
-                                            Vec2::new(5.0, 3.5),
-                                        ),
-                                        CornerRadius::same(1),
-                                        p.text_primary,
-                                    );
-                                    if mini_resp
-                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text("Mini Floating Bar (Always on Top)")
-                                        .clicked()
-                                    {
-                                        self.popup_mini_mode.insert(dl_id);
-                                    }
-                                },
-                            );
-                        });
-
-                        let (status_hdr, _status_col) = match item.status {
-                            DownloadStatus::Completed => ("Download Finished", p.status_ok),
-                            DownloadStatus::Downloading => ("Downloading", p.accent_primary),
-                            DownloadStatus::Paused => ("Paused", p.status_warn),
-                            DownloadStatus::Queued => ("Queued", p.text_muted),
-                            DownloadStatus::Error => ("Download Error", p.status_err),
-                        };
-                        ui.painter().text(
-                            Pos2::new(logo_rect.right() + 10.0, rect.center().y),
-                            Align2::LEFT_CENTER,
-                            status_hdr,
-                            FontId::proportional(12.5),
-                            p.text_primary,
-                        );
-
-                        let is_opt_tab = self.popup_options_tab.contains(&dl_id);
-                        let tabs_w = 152.0_f32;
-                        let tabs_rect = Rect::from_center_size(
-                            rect.center(),
-                            Vec2::new(tabs_w, rect.height() - 10.0),
-                        );
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(tabs_rect), |ui| {
-                            ui.horizontal_centered(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                if Self::small_inline_button(ui, "Download", !is_opt_tab, &p)
-                                    .clicked()
-                                {
-                                    self.popup_options_tab.remove(&dl_id);
-                                }
-                                if Self::small_inline_button(ui, "Options", is_opt_tab, &p)
-                                    .clicked()
-                                {
-                                    self.popup_options_tab.insert(dl_id);
-                                }
-                            });
-                        });
-
-                        // Make BOTH left and right sides of the centered tabs draggable
-                        let left_drag = Rect::from_min_max(
-                            Pos2::new(rect.left(), rect.top()),
-                            Pos2::new(tabs_rect.left() - 4.0, rect.bottom()),
-                        );
-                        let right_drag = Rect::from_min_max(
-                            Pos2::new(tabs_rect.right() + 4.0, rect.top()),
-                            Pos2::new(right_rect.left() - 4.0, rect.bottom()),
-                        );
-                        for (d_idx, d_rect) in [left_drag, right_drag].into_iter().enumerate() {
-                            if d_rect.width() > 4.0 {
-                                let drag = ui.interact(
-                                    d_rect,
-                                    ui.id().with(("vp_drag", dl_id, d_idx)),
-                                    Sense::click_and_drag(),
-                                );
-                                if drag.hovered() && vp_ctx.input(|i| i.pointer.primary_pressed()) {
-                                    vp_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                                }
-                            }
-                        }
-                    });
-
-                let is_opt_tab = self.popup_options_tab.contains(&dl_id);
-                let is_dragging_vp = vp_ctx.input(|i| i.pointer.primary_down());
-
-                egui::CentralPanel::default()
-                    .frame(Frame::NONE.inner_margin(Margin::same(10)))
-                    .show(vp_ctx, |ui| {
-                        let panel_rect = vp_ctx.screen_rect().with_min_y(36.0);
-                        ui.painter()
-                            .rect_filled(panel_rect, CornerRadius::ZERO, p.bg_window);
-
-                        ui.spacing_mut().item_spacing.y = 8.0;
-
-                        Frame::NONE
-                            .fill(p.bg_surface)
-                            .corner_radius(CornerRadius::same(14))
-                            .inner_margin(Margin::same(10))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.spacing_mut().item_spacing.y = 7.0;
-
-                                if is_opt_tab {
-                                    ui.horizontal(|ui| {
-                                        if ui
-                                            .checkbox(
-                                                &mut self.store.settings.speed_limit_enabled,
-                                                egui::RichText::new("Speed Limit")
-                                                    .font(FontId::proportional(12.0))
-                                                    .color(p.text_primary),
-                                            )
-                                            .changed()
-                                        {
-                                            if self.store.settings.speed_limit_enabled
-                                                && self.store.settings.speed_limit_value == 0
-                                            {
-                                                self.store.settings.speed_limit_value = 10;
-                                            }
-                                            self.store.mark_dirty();
-                                        }
-                                        if ui
-                                            .add_enabled(
-                                                self.store.settings.speed_limit_enabled,
-                                                egui::Slider::new(
-                                                    &mut self.store.settings.speed_limit_value,
-                                                    1..=200,
-                                                )
-                                                .show_value(true),
-                                            )
-                                            .changed()
-                                        {
-                                            self.store.mark_dirty();
-                                        }
-                                        if Self::small_inline_button(
-                                            ui,
-                                            "MB/s",
-                                            !self.store.settings.speed_limit_mbps,
-                                            &p,
-                                        )
-                                        .clicked()
-                                        {
-                                            self.store.settings.speed_limit_mbps = false;
-                                            self.store.mark_dirty();
-                                        }
-                                        if Self::small_inline_button(
-                                            ui,
-                                            "Mbps",
-                                            self.store.settings.speed_limit_mbps,
-                                            &p,
-                                        )
-                                        .clicked()
-                                        {
-                                            self.store.settings.speed_limit_mbps = true;
-                                            self.store.mark_dirty();
-                                        }
-                                    });
-                                    ui.label(
-                                        egui::RichText::new(
-                                            if !self.store.settings.speed_limit_enabled
-                                                || self.store.settings.speed_limit_value == 0
-                                            {
-                                                "Speed limit: Unlimited"
-                                            } else {
-                                                "Speed limit enabled (applies on start/resume)"
-                                            },
-                                        )
-                                        .font(FontId::proportional(10.5))
-                                        .color(p.text_muted),
-                                    );
-                                    if ui
-                                        .checkbox(
-                                            &mut self.store.settings.shutdown_on_finish,
-                                            egui::RichText::new(
-                                                "Turn off Windows automatically when download is finished",
-                                            )
-                                            .font(FontId::proportional(11.5))
-                                            .color(p.text_primary),
-                                        )
-                                        .changed()
-                                    {
-                                        if self.store.settings.shutdown_on_finish {
-                                            crate::downloader::prompt_admin_permission_if_needed();
-                                        }
-                                        self.store.mark_dirty();
-                                    }
-                                } else {
-                                    ui.horizontal(|ui| {
-                                        let (icon_rect, _) = ui.allocate_exact_size(
-                                            Vec2::splat(30.0),
-                                            Sense::hover(),
-                                        );
-                                        ui.painter().rect_filled(
-                                            icon_rect,
-                                            CornerRadius::same(8),
-                                            p.accent_soft,
-                                        );
-                                        draw_category_icon(
-                                            ui.painter(),
-                                            icon_rect.center(),
-                                            item.category,
-                                            p.accent_primary,
-                                        );
-                                        ui.add_space(6.0);
-
-                                        ui.vertical(|ui| {
-                                            ui.spacing_mut().item_spacing.y = 3.0;
-                                            let name =
-                                                item.filename.as_deref().unwrap_or(&item.title);
-                                            let (title_rect, _) = ui.allocate_exact_size(
-                                                Vec2::new(ui.available_width(), 18.0),
-                                                Sense::hover(),
-                                            );
-                                            let title_font = FontId::proportional(13.0);
-                                            let galley = ui.painter().layout_no_wrap(
-                                                name.to_owned(),
-                                                title_font,
-                                                p.text_primary,
-                                            );
-                                            let clip_painter =
-                                                ui.painter().with_clip_rect(title_rect);
-                                            if galley.size().x > title_rect.width() && !is_dragging_vp
-                                            {
-                                                let overflow =
-                                                    galley.size().x - title_rect.width() + 24.0;
-                                                let t = ui.input(|i| i.time) as f32;
-                                                let phase = (t * 0.45).sin() * 0.5 + 0.5;
-                                                let x_pos = title_rect.left() - overflow * phase;
-                                                clip_painter.galley(
-                                                    Pos2::new(x_pos, title_rect.top() + 1.0),
-                                                    galley,
-                                                    p.text_primary,
-                                                );
-                                                vp_ctx.request_repaint_after(
-                                                    Duration::from_millis(8),
-                                                );
-                                            } else {
-                                                clip_painter.galley(
-                                                    Pos2::new(
-                                                        title_rect.left(),
-                                                        title_rect.top() + 1.0,
-                                                    ),
-                                                    galley,
-                                                    p.text_primary,
-                                                );
-                                            }
-
-                                            // Darker tonal container for URL (no separator line), strictly left-aligned
-                                            let url_bg = if p.mode == crate::theme::ThemeMode::Dark {
-                                                Color32::from_rgb(10, 11, 15)
-                                            } else {
-                                                Color32::from_rgb(228, 234, 244)
-                                            };
-                                            let (url_box, _) = ui.allocate_exact_size(
-                                                Vec2::new(ui.available_width(), 20.0),
-                                                Sense::hover(),
-                                            );
-                                            ui.painter().rect_filled(
-                                                url_box,
-                                                CornerRadius::same(7),
-                                                url_bg,
-                                            );
-                                            let url_inner = url_box.shrink2(Vec2::new(7.0, 2.0));
-                                            let url_galley = ui.painter().layout_no_wrap(
-                                                item.url.clone(),
-                                                FontId::proportional(10.5),
-                                                p.text_muted,
-                                            );
-                                            ui.painter().with_clip_rect(url_inner).galley(
-                                                Pos2::new(
-                                                    url_inner.left(),
-                                                    url_inner.center().y
-                                                        - url_galley.size().y * 0.5,
-                                                ),
-                                                url_galley,
-                                                p.text_muted,
-                                            );
-                                        });
-                                    });
-
-                                    let frac = item.progress_fraction();
-                                    let (bar_rect, _) = ui.allocate_exact_size(
-                                        Vec2::new(ui.available_width(), 4.0),
-                                        Sense::hover(),
-                                    );
-                                    let bar_col = match item.status {
-                                        DownloadStatus::Downloading => p.accent_primary,
-                                        DownloadStatus::Paused | DownloadStatus::Queued => {
-                                            p.status_warn
-                                        }
-                                        DownloadStatus::Completed => p.status_ok,
-                                        DownloadStatus::Error => p.status_err,
-                                    };
-                                    draw_animated_progress_bar(
-                                        ui,
-                                        bar_rect,
-                                        frac,
-                                        item.status == DownloadStatus::Downloading
-                                            && !is_dragging_vp,
-                                        bar_col,
-                                        &p,
-                                    );
-
-                                    let pct = (frac * 100.0).clamp(0.0, 100.0);
-                                    let size_line = if item.total_bytes > 0 {
-                                        format!(
-                                            "{} / {}  ({pct:.1}%)",
-                                            format_bytes(item.downloaded_bytes),
-                                            format_bytes(item.total_bytes)
-                                        )
-                                    } else {
-                                        format!(
-                                            "{} downloaded",
-                                            format_bytes(item.downloaded_bytes)
-                                        )
-                                    };
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            egui::RichText::new(size_line)
-                                                .font(FontId::proportional(11.5))
-                                                .color(p.text_primary),
-                                        );
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                let (spd_rect, _) = ui.allocate_exact_size(
-                                                    Vec2::new(82.0, 16.0),
-                                                    Sense::hover(),
-                                                );
-                                                ui.painter().text(
-                                                    Pos2::new(spd_rect.right(), spd_rect.center().y),
-                                                    Align2::RIGHT_CENTER,
-                                                    format_speed(item.speed_bps),
-                                                    FontId::proportional(11.5),
-                                                    p.accent_primary,
-                                                );
-                                                let (dur_rect, _) = ui.allocate_exact_size(
-                                                    Vec2::new(66.0, 16.0),
-                                                    Sense::hover(),
-                                                );
-                                                ui.painter().text(
-                                                    Pos2::new(dur_rect.right(), dur_rect.center().y),
-                                                    Align2::RIGHT_CENTER,
-                                                    format_duration(item.current_elapsed_secs()),
-                                                    FontId::proportional(11.5),
-                                                    p.text_muted,
-                                                );
-                                            },
-                                        );
-                                    });
-                                }
-                            });
-
-                        ui.horizontal(|ui| {
-                            if Self::fixed_inline_button(ui, "Hide Window", 104.0, false, &p)
-                                .clicked()
-                            {
-                                to_close.push(dl_id);
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if item.status == DownloadStatus::Downloading {
-                                        if Self::fixed_inline_button(
-                                            ui,
-                                            "Stop Download",
-                                            116.0,
-                                            false,
-                                            &p,
-                                        )
-                                        .clicked()
-                                        {
-                                            to_stop.push(dl_id);
-                                        }
-                                    } else if item.status == DownloadStatus::Completed {
-                                        if Self::fixed_inline_button(
-                                            ui,
-                                            "Open Folder",
-                                            108.0,
-                                            true,
-                                            &p,
-                                        )
-                                        .clicked()
-                                        {
-                                            to_open_folder = Some((
-                                                item.output_dir.clone(),
-                                                item.filename.clone(),
-                                            ));
-                                        }
-                                    } else if Self::fixed_inline_button(
-                                        ui, "Resume", 92.0, true, &p,
-                                    )
-                                    .clicked()
-                                    {
-                                        to_resume.push(dl_id);
-                                    }
-                                },
-                            );
-                        });
-                    });
+            let shared_cl = Arc::clone(&self.popup_shared);
+            ctx.show_viewport_deferred(vp_id, builder, move |vp_ctx, _class| {
+                render_deferred_popup(vp_ctx, dl_id, mini_pos, &shared_cl);
             });
-        if mark_rounded {
-            self.rounded_popups.insert(dl_id);
-        }
+            ctx.request_repaint_of(vp_id);
         }
 
         for id in to_close {
@@ -3559,6 +3041,626 @@ impl DownloadManagerApp {
             open_download_folder(&dir, fname.as_deref());
         }
     }
+}
+
+#[derive(Clone)]
+enum PopupCmd {
+    Close(u64),
+    Stop(u64),
+    Resume(u64),
+    OpenFolder(String, Option<String>),
+}
+
+struct PopupSharedState {
+    items: HashMap<u64, DownloadItem>,
+    palette: ThemePalette,
+    topmost_until: HashMap<u64, Instant>,
+    mini_mode: HashSet<u64>,
+    options_tab: HashSet<u64>,
+    positions: HashMap<u64, Pos2>,
+    rounded: HashSet<u64>,
+    speed_limit_enabled: bool,
+    speed_limit_value: u32,
+    speed_limit_mbps: bool,
+    shutdown_on_finish: bool,
+    settings_dirty: bool,
+    cmds: Vec<PopupCmd>,
+}
+
+impl Default for PopupSharedState {
+    fn default() -> Self {
+        Self {
+            items: HashMap::new(),
+            palette: ThemePalette::for_mode(crate::theme::ThemeMode::Dark),
+            topmost_until: HashMap::new(),
+            mini_mode: HashSet::new(),
+            options_tab: HashSet::new(),
+            positions: HashMap::new(),
+            rounded: HashSet::new(),
+            speed_limit_enabled: false,
+            speed_limit_value: 0,
+            speed_limit_mbps: false,
+            shutdown_on_finish: false,
+            settings_dirty: false,
+            cmds: Vec::new(),
+        }
+    }
+}
+
+fn draw_material_checkbox(
+    ui: &mut egui::Ui,
+    checked: &mut bool,
+    label: &str,
+    p: &ThemePalette,
+) -> bool {
+    let mut changed = false;
+    let font = FontId::proportional(11.8);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.text_primary);
+    let desired = Vec2::new(26.0 + galley.size().x + 6.0, 22.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+    let hov = anim_hover(ui.ctx(), resp.id, resp.hovered());
+
+    let box_rect = Rect::from_center_size(
+        Pos2::new(rect.left() + 10.0, rect.center().y),
+        Vec2::splat(16.0),
+    );
+    if *checked {
+        ui.painter()
+            .rect_filled(box_rect, CornerRadius::same(4), p.accent_primary);
+        let ck_col = if p.mode == crate::theme::ThemeMode::Dark {
+            Color32::from_rgb(13, 14, 18)
+        } else {
+            Color32::WHITE
+        };
+        let s = Stroke::new(2.0_f32, ck_col);
+        ui.painter().line_segment(
+            [
+                Pos2::new(box_rect.left() + 3.5, box_rect.center().y),
+                Pos2::new(box_rect.center().x - 0.8, box_rect.bottom() - 4.0),
+            ],
+            s,
+        );
+        ui.painter().line_segment(
+            [
+                Pos2::new(box_rect.center().x - 0.8, box_rect.bottom() - 4.0),
+                Pos2::new(box_rect.right() - 3.2, box_rect.top() + 4.0),
+            ],
+            s,
+        );
+    } else {
+        let box_bg = lerp_color(p.bg_window, p.bg_hover, hov);
+        let box_border = lerp_color(p.text_muted, p.accent_primary, hov);
+        ui.painter()
+            .rect_filled(box_rect, CornerRadius::same(4), box_bg);
+        ui.painter().rect_stroke(
+            box_rect,
+            CornerRadius::same(4),
+            Stroke::new(1.6_f32, box_border),
+            StrokeKind::Inside,
+        );
+    }
+
+    ui.painter().text(
+        Pos2::new(box_rect.right() + 8.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        p.text_primary,
+    );
+
+    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        *checked = !*checked;
+        changed = true;
+    }
+    changed
+}
+
+fn render_deferred_popup(
+    vp_ctx: &egui::Context,
+    dl_id: u64,
+    mini_pos: Pos2,
+    shared: &Arc<Mutex<PopupSharedState>>,
+) {
+    let (
+        item_opt,
+        p,
+        is_topmost,
+        is_mini,
+        is_opt_tab,
+        init_pos,
+        already_rounded,
+        mut sl_en,
+        mut sl_val,
+        mut sl_mbps,
+        mut shutdown_fin,
+    ) = {
+        let sh = shared.lock().unwrap();
+        let mini = sh.mini_mode.contains(&dl_id);
+        let top = mini
+            || sh
+                .topmost_until
+                .get(&dl_id)
+                .map(|u| Instant::now() < *u)
+                .unwrap_or(false);
+        (
+            sh.items.get(&dl_id).cloned(),
+            sh.palette,
+            top,
+            mini,
+            sh.options_tab.contains(&dl_id),
+            sh.positions
+                .get(&dl_id)
+                .copied()
+                .unwrap_or(Pos2::new(260.0, 180.0)),
+            sh.rounded.contains(&dl_id),
+            sh.speed_limit_enabled,
+            sh.speed_limit_value,
+            sh.speed_limit_mbps,
+            sh.shutdown_on_finish,
+        )
+    };
+
+    let Some(item) = item_opt else {
+        return;
+    };
+
+    if vp_ctx.input(|i| i.viewport().close_requested()) {
+        shared.lock().unwrap().cmds.push(PopupCmd::Close(dl_id));
+    }
+    if is_topmost {
+        vp_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::AlwaysOnTop,
+        ));
+    } else {
+        vp_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::Normal,
+        ));
+    }
+
+    #[cfg(windows)]
+    if !already_rounded && vp_ctx.input(|i| i.viewport().focused) == Some(true) {
+        apply_win11_rounded_corners();
+        shared.lock().unwrap().rounded.insert(dl_id);
+    }
+
+    if is_mini {
+        vp_ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(mini_pos));
+        vp_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(292.0, 44.0)));
+        vp_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::AlwaysOnTop,
+        ));
+        if item.status == DownloadStatus::Downloading {
+            vp_ctx.request_repaint_after(Duration::from_millis(8));
+        }
+        egui::CentralPanel::default()
+            .frame(
+                Frame::NONE
+                    .fill(p.bg_elevated)
+                    .inner_margin(Margin::symmetric(10, 6)),
+            )
+            .show(vp_ctx, |ui| {
+                let full_r = ui.max_rect();
+                let click_r =
+                    ui.interact(full_r, ui.id().with(("mini_expand", dl_id)), Sense::click());
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.horizontal(|ui| {
+                        let name = item.filename.as_deref().unwrap_or(&item.title);
+                        ui.add_sized(
+                            Vec2::new(165.0, 16.0),
+                            egui::Label::new(
+                                egui::RichText::new(name)
+                                    .font(FontId::proportional(11.0))
+                                    .color(p.text_primary),
+                            )
+                            .truncate(),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let pct = (item.progress_fraction() * 100.0).clamp(0.0, 100.0);
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{pct:.0}% • {}",
+                                    format_speed(item.speed_bps)
+                                ))
+                                .font(FontId::proportional(10.5))
+                                .color(p.accent_primary),
+                            );
+                        });
+                    });
+                    let (bar_r, _) =
+                        ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::hover());
+                    draw_animated_progress_bar(
+                        ui,
+                        bar_r,
+                        item.progress_fraction(),
+                        item.status == DownloadStatus::Downloading,
+                        p.accent_primary,
+                        &p,
+                    );
+                });
+                if click_r
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Click to expand")
+                    .clicked()
+                {
+                    shared.lock().unwrap().mini_mode.remove(&dl_id);
+                    vp_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(
+                        540.0, 204.0,
+                    )));
+                    vp_ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(init_pos));
+                }
+            });
+        return;
+    }
+
+    if let Some(outer) = vp_ctx.input(|i| i.viewport().outer_rect) {
+        shared.lock().unwrap().positions.insert(dl_id, outer.min);
+    }
+
+    let is_dragging_vp = vp_ctx.input(|i| i.pointer.primary_down());
+    if item.status == DownloadStatus::Downloading && !is_dragging_vp {
+        vp_ctx.request_repaint_after(Duration::from_millis(8));
+    }
+
+    egui::TopBottomPanel::top(format!("popup_title_{dl_id}"))
+        .exact_height(36.0)
+        .frame(Frame::NONE)
+        .show(vp_ctx, |ui| {
+            let rect = ui.max_rect();
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, p.bg_toolbar);
+
+            let logo_rect = Rect::from_min_size(
+                Pos2::new(rect.left() + 14.0, rect.center().y - 9.0),
+                Vec2::splat(18.0),
+            );
+            draw_logo(ui.painter(), logo_rect, &p);
+
+            let right_rect = Rect::from_min_max(
+                Pos2::new(rect.right() - 88.0, rect.top()),
+                Pos2::new(rect.right() - 12.0, rect.bottom()),
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    if DownloadManagerApp::macos_traffic_button(ui, true).clicked() {
+                        shared.lock().unwrap().cmds.push(PopupCmd::Close(dl_id));
+                    }
+                    if DownloadManagerApp::macos_traffic_button(ui, false).clicked() {
+                        vp_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                    }
+                    let (mini_r, mini_resp) =
+                        ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
+                    let m_hov = anim_hover(vp_ctx, mini_resp.id, mini_resp.hovered());
+                    ui.painter().circle_filled(
+                        mini_r.center(),
+                        6.0,
+                        lerp_color(p.accent_soft, p.accent_primary, m_hov * 0.7),
+                    );
+                    ui.painter().rect_filled(
+                        Rect::from_center_size(
+                            Pos2::new(mini_r.center().x + 1.5, mini_r.center().y + 1.5),
+                            Vec2::new(5.0, 3.5),
+                        ),
+                        CornerRadius::same(1),
+                        p.text_primary,
+                    );
+                    if mini_resp
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text("Mini Floating Bar (Always on Top)")
+                        .clicked()
+                    {
+                        shared.lock().unwrap().mini_mode.insert(dl_id);
+                    }
+                });
+            });
+
+            let status_hdr = match item.status {
+                DownloadStatus::Completed => "Download Finished",
+                DownloadStatus::Downloading => "Downloading",
+                DownloadStatus::Paused => "Paused",
+                DownloadStatus::Queued => "Queued",
+                DownloadStatus::Error => "Download Error",
+            };
+            ui.painter().text(
+                Pos2::new(logo_rect.right() + 10.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                status_hdr,
+                FontId::proportional(12.5),
+                p.text_primary,
+            );
+
+            let tabs_w = 152.0_f32;
+            let tabs_rect =
+                Rect::from_center_size(rect.center(), Vec2::new(tabs_w, rect.height() - 10.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(tabs_rect), |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if DownloadManagerApp::small_inline_button(ui, "Download", !is_opt_tab, &p)
+                        .clicked()
+                    {
+                        shared.lock().unwrap().options_tab.remove(&dl_id);
+                    }
+                    if DownloadManagerApp::small_inline_button(ui, "Options", is_opt_tab, &p)
+                        .clicked()
+                    {
+                        shared.lock().unwrap().options_tab.insert(dl_id);
+                    }
+                });
+            });
+
+            let left_drag = Rect::from_min_max(
+                Pos2::new(rect.left(), rect.top()),
+                Pos2::new(tabs_rect.left() - 4.0, rect.bottom()),
+            );
+            let right_drag = Rect::from_min_max(
+                Pos2::new(tabs_rect.right() + 4.0, rect.top()),
+                Pos2::new(right_rect.left() - 4.0, rect.bottom()),
+            );
+            for (d_idx, d_rect) in [left_drag, right_drag].into_iter().enumerate() {
+                if d_rect.width() > 4.0 {
+                    let drag = ui.interact(
+                        d_rect,
+                        ui.id().with(("vp_drag", dl_id, d_idx)),
+                        Sense::click_and_drag(),
+                    );
+                    if drag.hovered() && vp_ctx.input(|i| i.pointer.primary_pressed()) {
+                        vp_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+                }
+            }
+        });
+
+    egui::CentralPanel::default()
+        .frame(Frame::NONE.inner_margin(Margin::same(10)))
+        .show(vp_ctx, |ui| {
+            let panel_rect = vp_ctx.screen_rect().with_min_y(36.0);
+            ui.painter()
+                .rect_filled(panel_rect, CornerRadius::ZERO, p.bg_window);
+
+            ui.spacing_mut().item_spacing.y = 8.0;
+
+            Frame::NONE
+                .fill(p.bg_surface)
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 7.0;
+
+                    if is_opt_tab {
+                        let mut changed = false;
+                        ui.horizontal(|ui| {
+                            if draw_material_checkbox(ui, &mut sl_en, "Speed Limit", &p) {
+                                if sl_en && sl_val == 0 {
+                                    sl_val = 10;
+                                }
+                                changed = true;
+                            }
+                            if ui
+                                .add_enabled(
+                                    sl_en,
+                                    egui::Slider::new(&mut sl_val, 1..=200).show_value(true),
+                                )
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                            if DownloadManagerApp::small_inline_button(ui, "MB/s", !sl_mbps, &p)
+                                .clicked()
+                            {
+                                sl_mbps = false;
+                                changed = true;
+                            }
+                            if DownloadManagerApp::small_inline_button(ui, "Mbps", sl_mbps, &p)
+                                .clicked()
+                            {
+                                sl_mbps = true;
+                                changed = true;
+                            }
+                        });
+                        ui.label(
+                            egui::RichText::new(if !sl_en || sl_val == 0 {
+                                "Speed limit: Unlimited"
+                            } else {
+                                "Speed limit enabled (applies on start/resume)"
+                            })
+                            .font(FontId::proportional(10.5))
+                            .color(p.text_muted),
+                        );
+                        if draw_material_checkbox(
+                            ui,
+                            &mut shutdown_fin,
+                            "Turn off Windows automatically when download is finished",
+                            &p,
+                        ) {
+                            changed = true;
+                        }
+                        if changed {
+                            let mut sh = shared.lock().unwrap();
+                            sh.speed_limit_enabled = sl_en;
+                            sh.speed_limit_value = sl_val;
+                            sh.speed_limit_mbps = sl_mbps;
+                            sh.shutdown_on_finish = shutdown_fin;
+                            sh.settings_dirty = true;
+                        }
+                    } else {
+                        ui.horizontal(|ui| {
+                            let (icon_rect, _) =
+                                ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                            ui.painter()
+                                .rect_filled(icon_rect, CornerRadius::same(8), p.accent_soft);
+                            draw_category_icon(
+                                ui.painter(),
+                                icon_rect.center(),
+                                item.category,
+                                p.accent_primary,
+                            );
+                            ui.add_space(6.0);
+
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                                let name = item.filename.as_deref().unwrap_or(&item.title);
+                                let (title_rect, _) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 18.0),
+                                    Sense::hover(),
+                                );
+                                let galley = ui.painter().layout_no_wrap(
+                                    name.to_owned(),
+                                    FontId::proportional(13.0),
+                                    p.text_primary,
+                                );
+                                let clip_painter = ui.painter().with_clip_rect(title_rect);
+                                if galley.size().x > title_rect.width() && !is_dragging_vp {
+                                    let overflow = galley.size().x - title_rect.width() + 24.0;
+                                    let t = ui.input(|i| i.time) as f32;
+                                    let phase = (t * 0.45).sin() * 0.5 + 0.5;
+                                    let x_pos = title_rect.left() - overflow * phase;
+                                    clip_painter.galley(
+                                        Pos2::new(x_pos, title_rect.top() + 1.0),
+                                        galley,
+                                        p.text_primary,
+                                    );
+                                } else {
+                                    clip_painter.galley(
+                                        Pos2::new(title_rect.left(), title_rect.top() + 1.0),
+                                        galley,
+                                        p.text_primary,
+                                    );
+                                }
+
+                                let url_bg = if p.mode == crate::theme::ThemeMode::Dark {
+                                    Color32::from_rgb(10, 11, 15)
+                                } else {
+                                    Color32::from_rgb(228, 234, 244)
+                                };
+                                let (url_box, _) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 20.0),
+                                    Sense::hover(),
+                                );
+                                ui.painter()
+                                    .rect_filled(url_box, CornerRadius::same(7), url_bg);
+                                let url_inner = url_box.shrink2(Vec2::new(7.0, 2.0));
+                                let url_galley = ui.painter().layout_no_wrap(
+                                    item.url.clone(),
+                                    FontId::proportional(10.5),
+                                    p.text_muted,
+                                );
+                                ui.painter().with_clip_rect(url_inner).galley(
+                                    Pos2::new(
+                                        url_inner.left(),
+                                        url_inner.center().y - url_galley.size().y * 0.5,
+                                    ),
+                                    url_galley,
+                                    p.text_muted,
+                                );
+                            });
+                        });
+
+                        let frac = item.progress_fraction();
+                        let (bar_rect, _) = ui
+                            .allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::hover());
+                        let bar_col = match item.status {
+                            DownloadStatus::Downloading => p.accent_primary,
+                            DownloadStatus::Paused | DownloadStatus::Queued => p.status_warn,
+                            DownloadStatus::Completed => p.status_ok,
+                            DownloadStatus::Error => p.status_err,
+                        };
+                        draw_animated_progress_bar(
+                            ui,
+                            bar_rect,
+                            frac,
+                            item.status == DownloadStatus::Downloading && !is_dragging_vp,
+                            bar_col,
+                            &p,
+                        );
+
+                        let pct = (frac * 100.0).clamp(0.0, 100.0);
+                        let size_line = if item.total_bytes > 0 {
+                            format!(
+                                "{} / {}  ({pct:.1}%)",
+                                format_bytes(item.downloaded_bytes),
+                                format_bytes(item.total_bytes)
+                            )
+                        } else {
+                            format!("{} downloaded", format_bytes(item.downloaded_bytes))
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(size_line)
+                                    .font(FontId::proportional(11.5))
+                                    .color(p.text_primary),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let (spd_rect, _) =
+                                        ui.allocate_exact_size(Vec2::new(82.0, 16.0), Sense::hover());
+                                    ui.painter().text(
+                                        Pos2::new(spd_rect.right(), spd_rect.center().y),
+                                        Align2::RIGHT_CENTER,
+                                        format_speed(item.speed_bps),
+                                        FontId::proportional(11.5),
+                                        p.accent_primary,
+                                    );
+                                    let (dur_rect, _) =
+                                        ui.allocate_exact_size(Vec2::new(66.0, 16.0), Sense::hover());
+                                    ui.painter().text(
+                                        Pos2::new(dur_rect.right(), dur_rect.center().y),
+                                        Align2::RIGHT_CENTER,
+                                        format_duration(item.current_elapsed_secs()),
+                                        FontId::proportional(11.5),
+                                        p.text_muted,
+                                    );
+                                },
+                            );
+                        });
+                    }
+                });
+
+            ui.horizontal(|ui| {
+                if DownloadManagerApp::fixed_inline_button(ui, "Hide Window", 104.0, false, &p)
+                    .clicked()
+                {
+                    shared.lock().unwrap().cmds.push(PopupCmd::Close(dl_id));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if item.status == DownloadStatus::Downloading {
+                        if DownloadManagerApp::fixed_inline_button(
+                            ui,
+                            "Stop Download",
+                            116.0,
+                            false,
+                            &p,
+                        )
+                        .clicked()
+                        {
+                            shared.lock().unwrap().cmds.push(PopupCmd::Stop(dl_id));
+                        }
+                    } else if item.status == DownloadStatus::Completed {
+                        if DownloadManagerApp::fixed_inline_button(
+                            ui,
+                            "Open Folder",
+                            108.0,
+                            true,
+                            &p,
+                        )
+                        .clicked()
+                        {
+                            shared.lock().unwrap().cmds.push(PopupCmd::OpenFolder(
+                                item.output_dir.clone(),
+                                item.filename.clone(),
+                            ));
+                        }
+                    } else if DownloadManagerApp::fixed_inline_button(ui, "Resume", 92.0, true, &p)
+                        .clicked()
+                    {
+                        shared.lock().unwrap().cmds.push(PopupCmd::Resume(dl_id));
+                    }
+                });
+            });
+        });
 }
 
 #[cfg(windows)]
@@ -3738,6 +3840,14 @@ impl eframe::App for DownloadManagerApp {
             }
         }
 
+        if ctx.input(|i| i.viewport().minimized) == Some(true) {
+            self.render_download_popups(ctx);
+            if self.download_manager.has_active() {
+                ctx.request_repaint_after(Duration::from_millis(120));
+            }
+            return;
+        }
+
         if self.download_manager.has_active()
             || self.store.sync_state == SyncState::Pending
             || self.store.sync_state == SyncState::Saving
@@ -3748,11 +3858,6 @@ impl eframe::App for DownloadManagerApp {
             || !self.popup_topmost_until.is_empty()
         {
             ctx.request_repaint_after(Duration::from_millis(8));
-        }
-
-        if ctx.input(|i| i.viewport().minimized) == Some(true) {
-            self.render_download_popups(ctx);
-            return;
         }
 
         self.handle_keyboard_shortcuts(ctx);
