@@ -1194,7 +1194,12 @@ impl DownloadManagerApp {
                 ui.painter().rect_filled(
                     screen,
                     CornerRadius::same(WINDOW_CORNER_RADIUS),
-                    p.glass_backdrop,
+                    Color32::from_rgba_unmultiplied(
+                        p.glass_backdrop.r(),
+                        p.glass_backdrop.g(),
+                        p.glass_backdrop.b(),
+                        ((p.glass_backdrop.a() as f32) * t) as u8,
+                    ),
                 );
             });
 

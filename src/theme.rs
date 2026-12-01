@@ -79,80 +79,81 @@ impl ThemePalette {
     }
 
     pub fn for_mode_and_accent(mode: ThemeMode, accent: AccentPreset) -> Self {
-        let mut base = match mode {
-            ThemeMode::Dark => Self {
-                mode,
-                bg_window: Color32::from_rgb(19, 21, 26),
-                bg_surface: Color32::from_rgb(26, 29, 36),
-                bg_elevated: Color32::from_rgb(33, 37, 46),
-                bg_toolbar: Color32::from_rgb(28, 32, 40),
-                bg_hover: Color32::from_rgb(44, 53, 68),
-                bg_active: Color32::from_rgb(56, 72, 96),
-                border_subtle: Color32::from_rgb(46, 52, 64),
-                border_highlight: Color32::from_rgb(112, 152, 206),
-                accent_primary: Color32::from_rgb(122, 174, 240),
-                accent_soft: Color32::from_rgba_unmultiplied(122, 174, 240, 34),
-                text_primary: Color32::from_rgb(234, 238, 245),
-                text_muted: Color32::from_rgb(144, 154, 170),
-                status_ok: Color32::from_rgb(92, 214, 146),
-                status_warn: Color32::from_rgb(245, 198, 78),
-                status_err: Color32::from_rgb(242, 108, 114),
-                glass_backdrop: Color32::from_rgba_unmultiplied(10, 12, 16, 155),
-                progress_track: Color32::from_rgb(38, 43, 54),
-            },
-            ThemeMode::Light => Self {
-                mode,
-                bg_window: Color32::from_rgb(245, 247, 251),
-                bg_surface: Color32::from_rgb(255, 255, 255),
-                bg_elevated: Color32::from_rgb(255, 255, 255),
-                bg_toolbar: Color32::from_rgb(236, 241, 249),
-                bg_hover: Color32::from_rgb(220, 233, 250),
-                bg_active: Color32::from_rgb(198, 219, 246),
-                border_subtle: Color32::from_rgb(214, 223, 236),
-                border_highlight: Color32::from_rgb(78, 138, 218),
-                accent_primary: Color32::from_rgb(38, 108, 212),
-                accent_soft: Color32::from_rgba_unmultiplied(38, 108, 212, 24),
-                text_primary: Color32::from_rgb(24, 30, 42),
-                text_muted: Color32::from_rgb(100, 112, 134),
-                status_ok: Color32::from_rgb(22, 163, 74),
-                status_warn: Color32::from_rgb(202, 138, 4),
-                status_err: Color32::from_rgb(220, 38, 38),
-                glass_backdrop: Color32::from_rgba_unmultiplied(24, 32, 48, 85),
-                progress_track: Color32::from_rgb(218, 228, 244),
-            },
-        };
         let (acc_dark, acc_light) = match accent {
             AccentPreset::Blue => (
-                Color32::from_rgb(122, 174, 240),
-                Color32::from_rgb(38, 108, 212),
+                Color32::from_rgb(168, 199, 250), // Google Material 3 Blue Primary (Dark)
+                Color32::from_rgb(11, 87, 208),   // Google Blue 600 (Light)
             ),
             AccentPreset::Teal => (
-                Color32::from_rgb(76, 198, 214),
-                Color32::from_rgb(14, 134, 158),
+                Color32::from_rgb(128, 218, 228),
+                Color32::from_rgb(0, 104, 116),
             ),
             AccentPreset::Emerald => (
-                Color32::from_rgb(86, 206, 144),
-                Color32::from_rgb(22, 152, 86),
+                Color32::from_rgb(129, 224, 168),
+                Color32::from_rgb(20, 108, 46),
             ),
             AccentPreset::Amber => (
-                Color32::from_rgb(242, 188, 72),
-                Color32::from_rgb(196, 128, 12),
+                Color32::from_rgb(248, 200, 100),
+                Color32::from_rgb(176, 96, 0),
             ),
             AccentPreset::Violet => (
-                Color32::from_rgb(174, 134, 248),
-                Color32::from_rgb(112, 62, 206),
+                Color32::from_rgb(208, 188, 255), // Material 3 Baseline Violet
+                Color32::from_rgb(103, 80, 164),
             ),
         };
         let acc = match mode {
             ThemeMode::Dark => acc_dark,
             ThemeMode::Light => acc_light,
         };
+
+        let mut base = match mode {
+            ThemeMode::Dark => Self {
+                mode,
+                bg_window: lerp_color(Color32::from_rgb(17, 19, 24), acc, 0.03),
+                bg_surface: lerp_color(Color32::from_rgb(24, 27, 35), acc, 0.045),
+                bg_elevated: lerp_color(Color32::from_rgb(31, 35, 46), acc, 0.06),
+                bg_toolbar: lerp_color(Color32::from_rgb(27, 31, 40), acc, 0.05),
+                bg_hover: lerp_color(Color32::from_rgb(41, 47, 62), acc, 0.10),
+                bg_active: lerp_color(Color32::from_rgb(52, 62, 84), acc, 0.18),
+                border_subtle: lerp_color(Color32::from_rgb(48, 54, 68), acc, 0.08),
+                border_highlight: lerp_color(Color32::from_rgb(90, 108, 140), acc, 0.45),
+                accent_primary: acc,
+                accent_soft: Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 36),
+                text_primary: Color32::from_rgb(227, 230, 238),
+                text_muted: Color32::from_rgb(154, 162, 178),
+                status_ok: Color32::from_rgb(129, 224, 168),
+                status_warn: Color32::from_rgb(248, 200, 100),
+                status_err: Color32::from_rgb(242, 139, 130),
+                glass_backdrop: Color32::from_rgba_unmultiplied(11, 13, 18, 165),
+                progress_track: lerp_color(Color32::from_rgb(38, 43, 56), acc, 0.08),
+            },
+            ThemeMode::Light => Self {
+                mode,
+                bg_window: lerp_color(Color32::from_rgb(244, 247, 252), acc, 0.025),
+                bg_surface: Color32::from_rgb(255, 255, 255),
+                bg_elevated: Color32::from_rgb(255, 255, 255),
+                bg_toolbar: lerp_color(Color32::from_rgb(235, 240, 249), acc, 0.04),
+                bg_hover: lerp_color(Color32::from_rgb(222, 231, 246), acc, 0.09),
+                bg_active: lerp_color(Color32::from_rgb(202, 218, 244), acc, 0.16),
+                border_subtle: lerp_color(Color32::from_rgb(214, 221, 234), acc, 0.07),
+                border_highlight: lerp_color(Color32::from_rgb(110, 140, 195), acc, 0.45),
+                accent_primary: acc,
+                accent_soft: Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 26),
+                text_primary: Color32::from_rgb(31, 31, 31),
+                text_muted: Color32::from_rgb(95, 99, 104),
+                status_ok: Color32::from_rgb(20, 108, 46),
+                status_warn: Color32::from_rgb(176, 96, 0),
+                status_err: Color32::from_rgb(179, 38, 30),
+                glass_backdrop: Color32::from_rgba_unmultiplied(24, 32, 48, 85),
+                progress_track: lerp_color(Color32::from_rgb(222, 229, 242), acc, 0.08),
+            },
+        };
         base.accent_primary = acc;
         base.accent_soft = Color32::from_rgba_unmultiplied(
             acc.r(),
             acc.g(),
             acc.b(),
-            if mode == ThemeMode::Dark { 34 } else { 26 },
+            if mode == ThemeMode::Dark { 36 } else { 26 },
         );
         base
     }

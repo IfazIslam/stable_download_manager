@@ -88,16 +88,16 @@ impl SettingsState {
 
 fn preset_swatch_color(preset: AccentPreset, mode: ThemeMode) -> Color32 {
     match (preset, mode) {
-        (AccentPreset::Blue, ThemeMode::Dark) => Color32::from_rgb(122, 174, 240),
-        (AccentPreset::Blue, ThemeMode::Light) => Color32::from_rgb(38, 108, 212),
-        (AccentPreset::Teal, ThemeMode::Dark) => Color32::from_rgb(76, 198, 214),
-        (AccentPreset::Teal, ThemeMode::Light) => Color32::from_rgb(14, 134, 158),
-        (AccentPreset::Emerald, ThemeMode::Dark) => Color32::from_rgb(86, 206, 144),
-        (AccentPreset::Emerald, ThemeMode::Light) => Color32::from_rgb(22, 152, 86),
-        (AccentPreset::Amber, ThemeMode::Dark) => Color32::from_rgb(242, 188, 72),
-        (AccentPreset::Amber, ThemeMode::Light) => Color32::from_rgb(196, 128, 12),
-        (AccentPreset::Violet, ThemeMode::Dark) => Color32::from_rgb(174, 134, 248),
-        (AccentPreset::Violet, ThemeMode::Light) => Color32::from_rgb(112, 62, 206),
+        (AccentPreset::Blue, ThemeMode::Dark) => Color32::from_rgb(168, 199, 250),
+        (AccentPreset::Blue, ThemeMode::Light) => Color32::from_rgb(11, 87, 208),
+        (AccentPreset::Teal, ThemeMode::Dark) => Color32::from_rgb(128, 218, 228),
+        (AccentPreset::Teal, ThemeMode::Light) => Color32::from_rgb(0, 104, 116),
+        (AccentPreset::Emerald, ThemeMode::Dark) => Color32::from_rgb(129, 224, 168),
+        (AccentPreset::Emerald, ThemeMode::Light) => Color32::from_rgb(20, 108, 46),
+        (AccentPreset::Amber, ThemeMode::Dark) => Color32::from_rgb(248, 200, 100),
+        (AccentPreset::Amber, ThemeMode::Light) => Color32::from_rgb(176, 96, 0),
+        (AccentPreset::Violet, ThemeMode::Dark) => Color32::from_rgb(208, 188, 255),
+        (AccentPreset::Violet, ThemeMode::Light) => Color32::from_rgb(103, 80, 164),
     }
 }
 
@@ -278,7 +278,7 @@ fn modern_toggle(
 ) -> bool {
     let mut changed = false;
     let width = ui.available_width();
-    let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(width, 36.0), Sense::click());
+    let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::click());
     let hov = anim_hover(ui.ctx(), ui.id().with(("tog_row", id_salt)), resp.hovered());
 
     if hov > 0.01 {
@@ -290,23 +290,23 @@ fn modern_toggle(
     }
 
     ui.painter().text(
-        Pos2::new(row_rect.left() + 8.0, row_rect.top() + 11.0),
+        Pos2::new(row_rect.left() + 6.0, row_rect.top() + 9.0),
         Align2::LEFT_CENTER,
         title,
-        FontId::proportional(12.0),
+        FontId::proportional(11.5),
         p.text_primary,
     );
     ui.painter().text(
-        Pos2::new(row_rect.left() + 8.0, row_rect.top() + 26.0),
+        Pos2::new(row_rect.left() + 6.0, row_rect.top() + 23.0),
         Align2::LEFT_CENTER,
         subtitle,
-        FontId::proportional(10.5),
+        FontId::proportional(10.0),
         p.text_muted,
     );
 
-    let track_size = Vec2::new(38.0, 20.0);
+    let track_size = Vec2::new(36.0, 18.0);
     let track_rect = Rect::from_center_size(
-        Pos2::new(row_rect.right() - 28.0, row_rect.center().y),
+        Pos2::new(row_rect.right() - 24.0, row_rect.center().y),
         track_size,
     );
     let anim_t = ui.ctx().animate_bool(ui.id().with(("tog", id_salt)), *value);
@@ -314,18 +314,26 @@ fn modern_toggle(
     let track_bg = lerp_color(p.bg_window, p.accent_primary, anim_t);
     let track_border = lerp_color(p.border_highlight, p.accent_primary, anim_t);
     ui.painter()
-        .rect_filled(track_rect, CornerRadius::same(10), track_bg);
+        .rect_filled(track_rect, CornerRadius::same(9), track_bg);
     ui.painter().rect_stroke(
         track_rect,
-        CornerRadius::same(10),
+        CornerRadius::same(9),
         Stroke::new(1.0_f32, track_border),
         StrokeKind::Inside,
     );
 
-    let thumb_x = track_rect.left() + 10.0 + anim_t * (track_size.x - 20.0);
-    let thumb_col = if *value { Color32::WHITE } else { p.text_muted };
+    let thumb_x = track_rect.left() + 9.0 + anim_t * (track_size.x - 18.0);
+    let thumb_col = if *value {
+        if p.mode == ThemeMode::Dark {
+            Color32::from_rgb(16, 22, 34)
+        } else {
+            Color32::WHITE
+        }
+    } else {
+        p.text_muted
+    };
     ui.painter()
-        .circle_filled(Pos2::new(thumb_x, track_rect.center().y), 6.8, thumb_col);
+        .circle_filled(Pos2::new(thumb_x, track_rect.center().y), 6.2, thumb_col);
 
     if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
         *value = !*value;
@@ -486,31 +494,31 @@ fn section_card(
         .fill(p.bg_surface)
         .stroke(Stroke::new(1.0_f32, p.border_subtle))
         .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(14))
+        .inner_margin(Margin::same(11))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                let (badge_r, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                let (badge_r, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
                 ui.painter()
                     .rect_filled(badge_r, CornerRadius::same(8), p.accent_soft);
                 draw_section_icon(ui.painter(), badge_r.center(), icon_kind, p.accent_primary);
                 ui.add_space(6.0);
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     ui.label(
                         egui::RichText::new(title)
-                            .font(FontId::proportional(13.0))
+                            .font(FontId::proportional(12.5))
                             .strong()
                             .color(p.text_primary),
                     );
                     ui.label(
                         egui::RichText::new(subtitle)
-                            .font(FontId::proportional(11.0))
+                            .font(FontId::proportional(10.5))
                             .color(p.text_muted),
                     );
                 });
             });
-            ui.add_space(10.0);
+            ui.add_space(7.0);
             add_contents(ui);
         });
 }
@@ -638,21 +646,27 @@ pub fn render_settings_page(
             section_card(
                 ui,
                 "Appearance & Theme",
-                "Choose color mode, accent swatch, and toolbar emphasis",
+                "Material You color mode, accent swatch, and toolbar emphasis",
                 0,
                 p,
                 |ui| {
-                    ui.spacing_mut().item_spacing.y = 10.0;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-                        ui.label(
-                            egui::RichText::new("Mode")
-                                .font(FontId::proportional(11.5))
-                                .color(p.text_muted),
+                    ui.spacing_mut().item_spacing.y = 7.0;
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(82.0, 28.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.label(
+                                    egui::RichText::new("Theme Mode")
+                                        .font(FontId::proportional(11.5))
+                                        .color(p.text_muted),
+                                );
+                            },
                         );
+                        ui.spacing_mut().item_spacing.x = 8.0;
                         for mode in [ThemeMode::Dark, ThemeMode::Light] {
                             let selected = store.settings.theme_mode == mode;
-                            let desired = Vec2::new(86.0, 28.0);
+                            let desired = Vec2::new(88.0, 28.0);
                             let (r, resp) = ui.allocate_exact_size(desired, Sense::click());
                             let hov = anim_hover(ui.ctx(), resp.id, resp.hovered());
                             let bg = if selected {
@@ -699,24 +713,36 @@ pub fn render_settings_page(
                                 dirty = true;
                             }
                         }
+                    });
 
-                        ui.add_space(10.0);
-                        ui.label(
-                            egui::RichText::new("Accent")
-                                .font(FontId::proportional(11.5))
-                                .color(p.text_muted),
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(82.0, 28.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.label(
+                                    egui::RichText::new("Accent Color")
+                                        .font(FontId::proportional(11.5))
+                                        .color(p.text_muted),
+                                );
+                            },
                         );
-                        for preset in AccentPreset::ALL {
-                            let selected = store.settings.accent_preset == preset;
-                            if accent_swatch_pill(ui, preset, selected, p).clicked() && !selected {
-                                store.settings.accent_preset = preset;
-                                store.record_action(format!(
-                                    "[THEME] Accent -> {}",
-                                    preset.label()
-                                ));
-                                dirty = true;
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                            for preset in AccentPreset::ALL {
+                                let selected = store.settings.accent_preset == preset;
+                                if accent_swatch_pill(ui, preset, selected, p).clicked()
+                                    && !selected
+                                {
+                                    store.settings.accent_preset = preset;
+                                    store.record_action(format!(
+                                        "[THEME] Accent -> {}",
+                                        preset.label()
+                                    ));
+                                    dirty = true;
+                                }
                             }
-                        }
+                        });
                     });
 
                     if modern_toggle(
@@ -942,6 +968,56 @@ pub fn render_settings_page(
                             store.reset_defaults();
                             apply_theme(ui.ctx(), store.settings.theme_mode);
                             store.record_action("[SETTINGS] Reset to defaults");
+                        }
+                    });
+                },
+            );
+
+            section_card(
+                ui,
+                "Personal Dataset & Local Database",
+                "Live local JSON store summary and persisted download/activity records",
+                4,
+                p,
+                |ui| {
+                    let dl_count = store.user_data.downloads.len();
+                    let hist_count = store.user_data.action_history.len();
+                    let cache_kb = store.cache_bytes as f64 / 1024.0;
+                    let sync_txt = match store.sync_state {
+                        SyncState::Synced => "Synced",
+                        SyncState::Pending => "Pending",
+                        SyncState::Saving => "Saving",
+                        SyncState::Error => "Error",
+                    };
+                    ui.columns(4, |cols| {
+                        for (idx, (lbl, val)) in [
+                            ("Downloads", format!("{dl_count}")),
+                            ("History Events", format!("{hist_count}")),
+                            ("Cache Used", format!("{cache_kb:.1} KB")),
+                            ("Store State", sync_txt.to_owned()),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            Frame::NONE
+                                .fill(p.bg_window)
+                                .stroke(Stroke::new(1.0_f32, p.border_subtle))
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::symmetric(10, 7))
+                                .show(&mut cols[idx], |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.label(
+                                        egui::RichText::new(lbl)
+                                            .font(FontId::proportional(10.0))
+                                            .color(p.text_muted),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(val)
+                                            .font(FontId::proportional(13.0))
+                                            .strong()
+                                            .color(p.accent_primary),
+                                    );
+                                });
                         }
                     });
                 },

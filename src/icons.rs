@@ -194,40 +194,60 @@ pub fn draw_sync_icon(
 }
 
 pub fn draw_section_icon(painter: &egui::Painter, c: Pos2, kind: u8, color: Color32) {
-    let s = Stroke::new(1.35_f32, color);
+    let s = Stroke::new(1.45_f32, color);
     match kind {
         0 => {
-            // Palette / Appearance
-            painter.circle_stroke(c, 5.5, s);
-            painter.circle_filled(Pos2::new(c.x - 1.8, c.y - 1.5), 1.3, color);
-            painter.circle_filled(Pos2::new(c.x + 1.8, c.y - 1.5), 1.3, color);
-            painter.circle_filled(Pos2::new(c.x, c.y + 2.0), 1.4, color);
+            // Material Palette / Appearance
+            painter.circle_stroke(c, 5.8, s);
+            painter.circle_filled(Pos2::new(c.x - 2.2, c.y - 1.6), 1.25, color);
+            painter.circle_filled(Pos2::new(c.x + 2.0, c.y - 1.8), 1.25, color);
+            painter.circle_filled(Pos2::new(c.x + 2.3, c.y + 1.5), 1.25, color);
+            painter.circle_filled(Pos2::new(c.x - 1.2, c.y + 2.3), 1.35, color);
         }
         1 => {
-            // Storage / Folder
+            // Material Folder / Storage
             painter.rect_stroke(
-                Rect::from_center_size(c, Vec2::new(11.0, 8.5)),
+                Rect::from_min_max(
+                    Pos2::new(c.x - 6.0, c.y - 3.5),
+                    Pos2::new(c.x + 6.0, c.y + 4.8),
+                ),
                 CornerRadius::same(2),
                 s,
                 StrokeKind::Inside,
             );
-            painter.line_segment([Pos2::new(c.x - 3.5, c.y - 1.0), Pos2::new(c.x + 3.5, c.y - 1.0)], s);
+            painter.line_segment(
+                [Pos2::new(c.x - 5.5, c.y - 4.8), Pos2::new(c.x - 1.0, c.y - 4.8)],
+                s,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x - 1.0, c.y - 4.8), Pos2::new(c.x + 0.5, c.y - 3.5)],
+                s,
+            );
         }
         2 => {
-            // Downloads / Queue
-            painter.line_segment([Pos2::new(c.x, c.y - 4.5), Pos2::new(c.x, c.y + 2.5)], s);
-            painter.line_segment([Pos2::new(c.x - 3.0, c.y - 0.5), Pos2::new(c.x, c.y + 2.5)], s);
-            painter.line_segment([Pos2::new(c.x + 3.0, c.y - 0.5), Pos2::new(c.x, c.y + 2.5)], s);
-            painter.line_segment([Pos2::new(c.x - 4.5, c.y + 4.5), Pos2::new(c.x + 4.5, c.y + 4.5)], s);
+            // Material Download / Speed
+            painter.line_segment([Pos2::new(c.x, c.y - 5.2), Pos2::new(c.x, c.y + 2.2)], s);
+            painter.line_segment([Pos2::new(c.x - 3.2, c.y - 0.8), Pos2::new(c.x, c.y + 2.4)], s);
+            painter.line_segment([Pos2::new(c.x + 3.2, c.y - 0.8), Pos2::new(c.x, c.y + 2.4)], s);
+            painter.line_segment([Pos2::new(c.x - 5.0, c.y + 5.0), Pos2::new(c.x + 5.0, c.y + 5.0)], s);
         }
         3 => {
             // Extensions / Globe
             draw_browser_icon(painter, c, false, color);
         }
+        4 => {
+            // Material Database / Dataset
+            let top = Rect::from_center_size(Pos2::new(c.x, c.y - 3.4), Vec2::new(10.5, 4.0));
+            painter.rect_stroke(top, CornerRadius::same(2), s, StrokeKind::Inside);
+            painter.line_segment([Pos2::new(c.x - 5.0, c.y - 2.0), Pos2::new(c.x - 5.0, c.y + 4.2)], s);
+            painter.line_segment([Pos2::new(c.x + 5.0, c.y - 2.0), Pos2::new(c.x + 5.0, c.y + 4.2)], s);
+            painter.line_segment([Pos2::new(c.x - 5.0, c.y + 1.2), Pos2::new(c.x + 5.0, c.y + 1.2)], s);
+            painter.line_segment([Pos2::new(c.x - 5.0, c.y + 4.2), Pos2::new(c.x + 5.0, c.y + 4.2)], s);
+        }
         _ => {
             // Privacy / Shield
             painter.rect_stroke(
-                Rect::from_center_size(c, Vec2::new(9.0, 10.5)),
+                Rect::from_center_size(c, Vec2::new(9.5, 11.0)),
                 CornerRadius::same(3),
                 s,
                 StrokeKind::Inside,
