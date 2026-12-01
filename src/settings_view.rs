@@ -492,9 +492,15 @@ fn path_row(
     p: &ThemePalette,
 ) -> PathRowResult {
     let mut result = PathRowResult::Unchanged;
+    let total_w = ui.available_width();
+    let label_w = 136.0_f32;
+    let browse_w = 74.0_f32;
+    let box_w = (total_w - label_w - browse_w - 18.0).max(140.0);
+
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
         ui.allocate_ui_with_layout(
-            Vec2::new(136.0, 28.0),
+            Vec2::new(label_w, 28.0),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.label(
@@ -505,26 +511,29 @@ fn path_row(
             },
         );
 
-        let browse_width = 76.0;
-        let input_width = (ui.available_width() - browse_width - 10.0).max(120.0);
-
-        Frame::NONE
-            .fill(p.bg_toolbar)
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::symmetric(10, 6))
-            .show(ui, |ui| {
-                ui.set_width((input_width - 20.0).max(80.0));
-                let resp = ui.add(
-                    TextEdit::singleline(value)
-                        .frame(false)
-                        .desired_width(ui.available_width())
-                        .font(FontId::proportional(11.5))
-                        .text_color(p.text_primary),
-                );
-                if resp.changed() {
-                    result = PathRowResult::Edited;
-                }
-            });
+        ui.allocate_ui_with_layout(
+            Vec2::new(box_w, 28.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                Frame::NONE
+                    .fill(p.bg_toolbar)
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.set_width((box_w - 20.0).max(80.0));
+                        let resp = ui.add(
+                            TextEdit::singleline(value)
+                                .frame(false)
+                                .desired_width(ui.available_width())
+                                .font(FontId::proportional(11.5))
+                                .text_color(p.text_primary),
+                        );
+                        if resp.changed() {
+                            result = PathRowResult::Edited;
+                        }
+                    });
+            },
+        );
 
         if themed_button(ui, "Browse", false, false, p).clicked() {
             result = PathRowResult::BrowseClicked;
@@ -693,14 +702,65 @@ pub fn render_settings_page(
                                 }
                             }
                             if store.settings.accent_preset == AccentPreset::Custom {
-                                if egui::color_picker::color_edit_button_srgb(
-                                    ui,
-                                    &mut store.settings.custom_accent_rgb,
-                                )
-                                .changed()
-                                {
-                                    dirty = true;
+                                let (sw_r, sw_resp) =
+                                    ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+                                let sw_col = Color32::from_rgb(
+                                    store.settings.custom_accent_rgb[0],
+                                    store.settings.custom_accent_rgb[1],
+                                    store.settings.custom_accent_rgb[2],
+                                );
+                                ui.painter().circle_filled(sw_r.center(), 12.0, sw_col);
+                                ui.painter().circle_stroke(
+                                    sw_r.center(),
+                                    13.0,
+                                    Stroke::new(1.5_f32, p.text_primary),
+                                );
+                                let pop_id = ui.make_persistent_id("custom_accent_pop");
+                                let sw_resp = sw_resp.on_hover_cursor(CursorIcon::PointingHand);
+                                if sw_resp.clicked() {
+                                    ui.memory_mut(|m| m.toggle_popup(pop_id));
                                 }
+                                egui::popup_below_widget(
+                                    ui,
+                                    pop_id,
+                                    &sw_resp,
+                                    egui::PopupCloseBehavior::CloseOnClickOutside,
+                                    |ui| {
+                                        ui.set_min_width(210.0);
+                                        let mut picker_col = sw_col;
+                                        if egui::color_picker::color_picker_color32(
+                                            ui,
+                                            &mut picker_col,
+                                            egui::color_picker::Alpha::Opaque,
+                                        ) {
+                                            store.settings.custom_accent_rgb = [
+                                                picker_col.r(),
+                                                picker_col.g(),
+                                                picker_col.b(),
+                                            ];
+                                            dirty = true;
+                                        }
+                                        let mut rgb = store.settings.custom_accent_rgb;
+                                        let mut changed = false;
+                                        for (idx, ch) in ["R", "G", "B"].into_iter().enumerate() {
+                                            ui.horizontal(|ui| {
+                                                ui.label(ch);
+                                                let mut v = rgb[idx] as u32;
+                                                if ui
+                                                    .add(egui::Slider::new(&mut v, 0..=255))
+                                                    .changed()
+                                                {
+                                                    rgb[idx] = v as u8;
+                                                    changed = true;
+                                                }
+                                            });
+                                        }
+                                        if changed {
+                                            store.settings.custom_accent_rgb = rgb;
+                                            dirty = true;
+                                        }
+                                    },
+                                );
                             }
                         });
                     });
@@ -771,6 +831,20 @@ pub fn render_settings_page(
                         dirty = true;
                     }
 
+                    if modern_toggle(
+                        ui,
+                        "speed_limit_en",
+                        &mut store.settings.speed_limit_enabled,
+                        "Enable Download Speed Limit",
+                        "Cap maximum download bandwidth in MB/s or Mbps",
+                        p,
+                    ) {
+                        if store.settings.speed_limit_enabled && store.settings.speed_limit_value == 0 {
+                            store.settings.speed_limit_value = 10;
+                        }
+                        dirty = true;
+                    }
+
                     ui.horizontal(|ui| {
                         let unit = if store.settings.speed_limit_mbps {
                             "Mbps"
@@ -781,20 +855,16 @@ pub fn render_settings_page(
                             Vec2::new((ui.available_width() - 150.0).max(200.0), 42.0),
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
-                                let lbl = if store.settings.speed_limit_value == 0 {
-                                    "Speed Limit (0 = Unlimited)"
-                                } else {
-                                    "Download Speed Limit"
-                                };
                                 if modern_slider_u32(
                                     ui,
                                     "speed_limit",
-                                    lbl,
+                                    "Speed Limit Cap",
                                     &mut store.settings.speed_limit_value,
-                                    0..=200,
+                                    1..=200,
                                     unit,
                                     p,
                                 ) {
+                                    store.settings.speed_limit_enabled = true;
                                     dirty = true;
                                 }
                             },

@@ -328,7 +328,7 @@ pub fn draw_animated_progress_bar(
                 ui.painter().rect_filled(shimmer_rect, pill, shimmer_color);
             }
             ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(16));
+                .request_repaint_after(std::time::Duration::from_millis(8));
         }
     }
 }

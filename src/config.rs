@@ -55,6 +55,8 @@ pub struct AppSettings {
     #[serde(default = "default_custom_accent")]
     pub custom_accent_rgb: [u8; 3],
     #[serde(default)]
+    pub speed_limit_enabled: bool,
+    #[serde(default)]
     pub speed_limit_value: u32,
     #[serde(default)]
     pub speed_limit_mbps: bool,
@@ -89,6 +91,7 @@ impl Default for AppSettings {
             theme_mode: ThemeMode::Dark,
             accent_preset: AccentPreset::Blue,
             custom_accent_rgb: default_custom_accent(),
+            speed_limit_enabled: false,
             speed_limit_value: 0,
             speed_limit_mbps: false,
             shutdown_on_finish: false,
@@ -120,7 +123,7 @@ fn default_custom_accent() -> [u8; 3] {
 
 impl AppSettings {
     pub fn speed_limit_bytes_per_sec(&self) -> u64 {
-        if self.speed_limit_value == 0 {
+        if !self.speed_limit_enabled || self.speed_limit_value == 0 {
             return 0;
         }
         if self.speed_limit_mbps {
