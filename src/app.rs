@@ -1255,6 +1255,8 @@ impl DownloadManagerApp {
                     self.update_apply_rx = None;
                     if restarting {
                         self.store.flush_now();
+                        self.really_exit = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 }
@@ -1417,40 +1419,63 @@ impl DownloadManagerApp {
                     if let Some(info) = self.update_info.clone() {
                         let current = env!("CARGO_PKG_VERSION");
                         let latest_clean = info.latest_version.trim_start_matches('v');
-                        if !info.release_notes.trim().is_empty() {
+                        if !latest_clean.is_empty() && latest_clean != current {
                             Frame::NONE
                                 .fill(p.bg_surface)
-                                .stroke(Stroke::new(1.0_f32, p.border_subtle))
-                                .corner_radius(CornerRadius::same(8))
-                                .inner_margin(Margin::same(10))
+                                .stroke(Stroke::new(1.0_f32, p.border_highlight))
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(Margin::same(12))
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
-                                    ui.label(
-                                        egui::RichText::new(&info.release_notes)
-                                            .font(FontId::proportional(11.5))
-                                            .color(p.text_muted),
-                                    );
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "Available Update: v{latest_clean}"
+                                                ))
+                                                .font(FontId::proportional(13.5))
+                                                .strong()
+                                                .color(p.text_primary),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(
+                                                    "Click Update Now to download and install automatically.",
+                                                )
+                                                .font(FontId::proportional(11.5))
+                                                .color(p.text_muted),
+                                            );
+                                        });
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if let (Some(dl_url), Some(asset_name)) = (
+                                                    info.download_url.clone(),
+                                                    info.asset_name.clone(),
+                                                ) {
+                                                    if Self::small_inline_button(
+                                                        ui,
+                                                        &format!("Update to v{latest_clean}"),
+                                                        true,
+                                                        &p,
+                                                    )
+                                                    .clicked()
+                                                        && self.update_apply_rx.is_none()
+                                                    {
+                                                        self.update_apply_rx =
+                                                            Some(apply_github_update_async(
+                                                                dl_url,
+                                                                asset_name,
+                                                                self.store
+                                                                    .settings
+                                                                    .temp_dir
+                                                                    .clone(),
+                                                            ));
+                                                    }
+                                                }
+                                            },
+                                        );
+                                    });
                                 });
-                        }
-                        if !latest_clean.is_empty() && latest_clean != current {
-                            if let (Some(dl_url), Some(asset_name)) =
-                                (info.download_url.clone(), info.asset_name.clone())
-                            {
-                                if Self::small_inline_button(
-                                    ui,
-                                    "Download & Update Now",
-                                    true,
-                                    &p,
-                                )
-                                .clicked()
-                                {
-                                    self.update_apply_rx = Some(apply_github_update_async(
-                                        dl_url,
-                                        asset_name,
-                                        self.store.settings.temp_dir.clone(),
-                                    ));
-                                }
-                            }
                         }
                     }
 

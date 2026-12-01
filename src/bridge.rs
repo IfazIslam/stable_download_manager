@@ -7,8 +7,6 @@ use std::thread;
 
 use serde::Deserialize;
 
-use crate::downloader::locate_python_exe;
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct CapturedDownload {
     pub url: String,
@@ -324,6 +322,7 @@ pub fn locate_extensions_dir() -> PathBuf {
 #[derive(Clone, Debug)]
 pub struct UpdateInfo {
     pub latest_version: String,
+    #[allow(dead_code)]
     pub release_notes: String,
     pub download_url: Option<String>,
     pub asset_name: Option<String>,
@@ -344,24 +343,22 @@ pub fn check_github_update_async(repo: String) -> Receiver<Result<UpdateInfo, St
             return;
         }
         let api_url = format!("https://api.github.com/repos/{cleaned}/releases/latest");
-        let py = format!(
-            "import json, urllib.request\n\
-req = urllib.request.Request({api_url:?}, headers={{'User-Agent': 'StableDownloadManager'}})\n\
-resp = urllib.request.urlopen(req, timeout=12)\n\
-data = json.loads(resp.read().decode('utf-8'))\n\
-resp.close()\n\
-assets = data.get('assets') or []\n\
-exe_asset = next((a for a in assets if a.get('name','').lower().endswith(('.exe','.zip'))), assets[0] if assets else None)\n\
-print(json.dumps({{\n\
-'tag': data.get('tag_name') or '',\n\
-'notes': (data.get('body') or '')[:600],\n\
-'html_url': data.get('html_url') or '',\n\
-'dl_url': exe_asset.get('browser_download_url') if exe_asset else None,\n\
-'asset_name': exe_asset.get('name') if exe_asset else None\n\
-}}))"
+        let ps = format!(
+            "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
+             $r = Invoke-RestMethod -Uri '{api_url}' -Headers @{{'User-Agent'='StableDownloadManager'}} -TimeoutSec 12; \
+             $assets = @($r.assets); \
+             $zip = $assets | Where-Object {{ $_.name -like '*.zip' }} | Select-Object -First 1; \
+             if (-not $zip) {{ $zip = $assets | Where-Object {{ $_.name -like '*.exe' -and $_.name -notlike '*setup*' }} | Select-Object -First 1 }}; \
+             [PSCustomObject]@{{ \
+               tag = [string]$r.tag_name; \
+               notes = ''; \
+               html_url = [string]$r.html_url; \
+               dl_url = if ($zip) {{ [string]$zip.browser_download_url }} else {{ $null }}; \
+               asset_name = if ($zip) {{ [string]$zip.name }} else {{ $null }} \
+             }} | ConvertTo-Json -Compress"
         );
-        let mut cmd = Command::new(locate_python_exe());
-        cmd.args(["-c", &py]);
+        let mut cmd = Command::new("powershell");
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps]);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -417,18 +414,14 @@ pub fn apply_github_update_async(
         let _ = std::fs::create_dir_all(&stage_dir);
         let target_file = stage_dir.join(&asset_name);
 
-        let py = format!(
-            "import urllib.request\n\
-req = urllib.request.Request({dl_url:?}, headers={{'User-Agent': 'StableDownloadManager'}})\n\
-resp = urllib.request.urlopen(req, timeout=60)\n\
-f = open({:?}, 'wb')\n\
-f.write(resp.read())\n\
-f.close()\n\
-resp.close()",
-            target_file.to_string_lossy()
+        let target_esc = target_file.to_string_lossy().replace('\'', "''");
+        let url_esc = dl_url.replace('\'', "''");
+        let ps = format!(
+            "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
+             Invoke-WebRequest -Uri '{url_esc}' -OutFile '{target_esc}' -Headers @{{'User-Agent'='StableDownloadManager'}} -TimeoutSec 120 -UseBasicParsing"
         );
-        let mut cmd = Command::new(locate_python_exe());
-        cmd.args(["-c", &py]);
+        let mut cmd = Command::new("powershell");
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps]);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
