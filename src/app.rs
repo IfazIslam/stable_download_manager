@@ -3184,13 +3184,40 @@ impl Default for PopupSharedState {
     }
 }
 
+#[cfg(windows)]
+fn invalidate_window_by_title(title: &str, skip_if_minimized: bool) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> isize;
+        fn IsIconic(hwnd: isize) -> i32;
+        fn IsWindowVisible(hwnd: isize) -> i32;
+        fn RedrawWindow(
+            hwnd: isize,
+            lprc_update: *const std::ffi::c_void,
+            hrgn_update: isize,
+            flags: u32,
+        ) -> i32;
+    }
+    const RDW_INVALIDATE: u32 = 0x0001;
+    let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), wide.as_ptr());
+        if hwnd != 0 && IsWindowVisible(hwnd) != 0 {
+            if skip_if_minimized && IsIconic(hwnd) != 0 {
+                return;
+            }
+            RedrawWindow(hwnd, std::ptr::null(), 0, RDW_INVALIDATE);
+        }
+    }
+}
+
 fn spawn_download_bg_thread(
     dm: Arc<Mutex<DownloadManager>>,
     shared: Arc<Mutex<PopupSharedState>>,
     bg_rx: mpsc::Receiver<PopupCmd>,
 ) {
     thread::spawn(move || loop {
-        match bg_rx.recv_timeout(Duration::from_millis(50)) {
+        match bg_rx.recv_timeout(Duration::from_millis(33)) {
             Ok(cmd) => {
                 let mut cmds = vec![cmd];
                 while let Ok(more) = bg_rx.try_recv() {
@@ -3259,6 +3286,11 @@ fn spawn_download_bg_thread(
                 }
                 if let Some(ref mc) = sh.main_ctx {
                     mc.request_repaint_of(egui::ViewportId::ROOT);
+                }
+                #[cfg(windows)]
+                {
+                    invalidate_window_by_title("Stable Download Manager", true);
+                    invalidate_window_by_title("Download Progress", false);
                 }
                 true
             }
