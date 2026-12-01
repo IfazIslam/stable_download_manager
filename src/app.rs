@@ -619,20 +619,7 @@ impl DownloadManagerApp {
 
         let base_bg = if highlight { p.accent_soft } else { p.bg_toolbar };
         let bg = lerp_color(lerp_color(base_bg, p.bg_hover, hov_t), p.bg_active, prs_t);
-        let base_border = if highlight {
-            p.accent_primary
-        } else {
-            p.border_subtle
-        };
-        let border = lerp_color(base_border, p.border_highlight, hov_t);
-
-        ui.painter().rect_filled(draw_rect, CornerRadius::same(8), bg);
-        ui.painter().rect_stroke(
-            draw_rect,
-            CornerRadius::same(8),
-            Stroke::new(1.0_f32, border),
-            StrokeKind::Inside,
-        );
+        ui.painter().rect_filled(draw_rect, CornerRadius::same(13), bg);
         ui.painter().text(
             draw_rect.center(),
             Align2::CENTER_CENTER,
@@ -665,20 +652,8 @@ impl DownloadManagerApp {
 
         let base_bg = if highlight { p.accent_soft } else { p.bg_toolbar };
         let bg = lerp_color(lerp_color(base_bg, p.bg_hover, hov_t), p.bg_active, prs_t);
-        let base_border = if highlight {
-            p.accent_primary
-        } else {
-            p.border_subtle
-        };
-        let border = lerp_color(base_border, p.border_highlight, hov_t);
 
-        ui.painter().rect_filled(draw_rect, CornerRadius::same(7), bg);
-        ui.painter().rect_stroke(
-            draw_rect,
-            CornerRadius::same(7),
-            Stroke::new(1.0_f32, border),
-            StrokeKind::Inside,
-        );
+        ui.painter().rect_filled(draw_rect, CornerRadius::same(13), bg);
         ui.painter().text(
             draw_rect.center(),
             Align2::CENTER_CENTER,
@@ -736,24 +711,8 @@ impl DownloadManagerApp {
             p.bg_surface
         };
         let bg = lerp_color(lerp_color(base_bg, p.bg_hover, hov_t), p.bg_active, prs_t);
-        let base_border = if let Some(tint) = btn_tint {
-            if active {
-                tint
-            } else {
-                Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), 110)
-            }
-        } else {
-            p.border_subtle
-        };
-        let border = lerp_color(base_border, p.border_highlight, hov_t);
 
-        ui.painter().rect_filled(draw_rect, CornerRadius::same(9), bg);
-        ui.painter().rect_stroke(
-            draw_rect,
-            CornerRadius::same(9),
-            Stroke::new(1.0_f32, border),
-            StrokeKind::Inside,
-        );
+        ui.painter().rect_filled(draw_rect, CornerRadius::same(14), bg);
 
         let fg = if let Some(tint) = btn_tint {
             tint
@@ -814,18 +773,12 @@ impl DownloadManagerApp {
         let bg = lerp_color(lerp_color(base_bg, fade_target, hov_t), p.bg_active, prs_t);
 
         if bg != Color32::TRANSPARENT {
-            ui.painter().rect_filled(draw_rect, CornerRadius::same(8), bg);
+            ui.painter().rect_filled(draw_rect, CornerRadius::same(14), bg);
         }
         if selected {
-            ui.painter().rect_stroke(
-                draw_rect,
-                CornerRadius::same(8),
-                Stroke::new(1.0_f32, p.accent_primary),
-                StrokeKind::Inside,
-            );
             let bar = Rect::from_min_size(
-                Pos2::new(draw_rect.left() + 3.0, draw_rect.top() + 6.0),
-                Vec2::new(3.0, draw_rect.height() - 12.0),
+                Pos2::new(draw_rect.left() + 4.0, draw_rect.top() + 7.0),
+                Vec2::new(3.0, draw_rect.height() - 14.0),
             );
             ui.painter()
                 .rect_filled(bar, CornerRadius::same(2), p.accent_primary);
@@ -933,22 +886,11 @@ impl DownloadManagerApp {
                             anim_press(ui.ctx(), s_resp.id, s_resp.is_pointer_button_down_on());
                         let s_draw = s_rect.shrink(s_prs * 1.0);
                         let s_bg = if self.search_open {
-                            p.accent_soft
+                            p.bg_active
                         } else {
                             lerp_color(p.bg_surface, p.bg_hover, s_hov)
                         };
-                        let s_border = if self.search_open {
-                            p.accent_primary
-                        } else {
-                            lerp_color(p.border_subtle, p.border_highlight, s_hov)
-                        };
-                        ui.painter().rect_filled(s_draw, CornerRadius::same(7), s_bg);
-                        ui.painter().rect_stroke(
-                            s_draw,
-                            CornerRadius::same(7),
-                            Stroke::new(1.0_f32, s_border),
-                            StrokeKind::Inside,
-                        );
+                        ui.painter().rect_filled(s_draw, CornerRadius::same(12), s_bg);
                         let s_fg = if self.search_open {
                             p.accent_primary
                         } else {
@@ -1032,9 +974,14 @@ impl DownloadManagerApp {
             .show(ctx, |ui| {
                 Frame::NONE
                     .fill(p.bg_elevated)
-                    .stroke(Stroke::new(1.0_f32, p.border_highlight))
-                    .corner_radius(CornerRadius::same(12))
-                    .inner_margin(Margin::same(10))
+                    .shadow(egui::Shadow {
+                        offset: [0, 6],
+                        blur: 18,
+                        spread: 0,
+                        color: Color32::from_black_alpha(65),
+                    })
+                    .corner_radius(CornerRadius::same(16))
+                    .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
                         ui.set_width(300.0);
                         ui.horizontal(|ui| {
@@ -1080,9 +1027,14 @@ impl DownloadManagerApp {
             .show(ctx, |ui| {
                 Frame::NONE
                     .fill(p.bg_elevated)
-                    .stroke(Stroke::new(1.0_f32, p.border_highlight))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::same(6))
+                    .shadow(egui::Shadow {
+                        offset: [0, 6],
+                        blur: 18,
+                        spread: 0,
+                        color: Color32::from_black_alpha(65),
+                    })
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(Margin::same(8))
                     .show(ui, |ui| {
                         ui.set_min_width(196.0);
                         ui.spacing_mut().item_spacing.y = 3.0;
@@ -1214,8 +1166,13 @@ impl DownloadManagerApp {
             .frame(
                 Frame::NONE
                     .fill(p.bg_elevated)
-                    .stroke(Stroke::new(1.0_f32, p.border_highlight))
-                    .corner_radius(CornerRadius::same(14))
+                    .shadow(egui::Shadow {
+                        offset: [0, 8],
+                        blur: 24,
+                        spread: 0,
+                        color: Color32::from_black_alpha(75),
+                    })
+                    .corner_radius(CornerRadius::same(18))
                     .inner_margin(Margin::same(22)),
             )
             .show(ctx, add_contents);
@@ -1435,8 +1392,7 @@ impl DownloadManagerApp {
                         if !latest_clean.is_empty() && latest_clean != current {
                             Frame::NONE
                                 .fill(p.bg_surface)
-                                .stroke(Stroke::new(1.0_f32, p.border_highlight))
-                                .corner_radius(CornerRadius::same(10))
+                                .corner_radius(CornerRadius::same(14))
                                 .inner_margin(Margin::same(12))
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
@@ -2315,15 +2271,7 @@ impl DownloadManagerApp {
                     lerp_color(Color32::TRANSPARENT, p.bg_hover, hov_t)
                 };
                 if bg != Color32::TRANSPARENT {
-                    ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
-                }
-                if ext_selected {
-                    ui.painter().rect_stroke(
-                        rect,
-                        CornerRadius::same(8),
-                        Stroke::new(1.0_f32, p.accent_primary),
-                        StrokeKind::Inside,
-                    );
+                    ui.painter().rect_filled(rect, CornerRadius::same(14), bg);
                 }
                 ui.painter().text(
                     Pos2::new(rect.left() + 12.0, rect.center().y),

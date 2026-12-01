@@ -1,6 +1,5 @@
 use eframe::egui::{
-    self, Align2, CornerRadius, CursorIcon, FontId, Frame, Margin, Pos2, Sense, Stroke, StrokeKind,
-    TextEdit, Vec2,
+    self, Align2, CornerRadius, CursorIcon, FontId, Frame, Margin, Pos2, Sense, TextEdit, Vec2,
 };
 
 use crate::bridge::{
@@ -45,20 +44,7 @@ fn themed_button(
         p.bg_active,
         prs_t,
     );
-    let base_border = if highlight {
-        p.accent_primary
-    } else {
-        p.border_subtle
-    };
-    let border = lerp_color(base_border, p.border_highlight, hov_t);
-
-    ui.painter().rect_filled(draw_rect, CornerRadius::same(7), bg);
-    ui.painter().rect_stroke(
-        draw_rect,
-        CornerRadius::same(7),
-        Stroke::new(1.0_f32, border),
-        StrokeKind::Inside,
-    );
+    ui.painter().rect_filled(draw_rect, CornerRadius::same(14), bg);
     ui.painter().text(
         draw_rect.center(),
         Align2::CENTER_CENTER,
@@ -83,9 +69,8 @@ fn section_frame(
 ) {
     Frame::NONE
         .fill(p.bg_surface)
-        .stroke(Stroke::new(1.0_f32, p.border_subtle))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(11))
+        .corner_radius(CornerRadius::same(16))
+        .inner_margin(Margin::same(12))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -125,7 +110,7 @@ pub fn render_browser_extensions_page(
     let mut dirty = false;
 
     ui.horizontal(|ui| {
-        if themed_button(ui, "< Back", false, p).clicked() {
+        if themed_button(ui, "Back", false, p).clicked() {
             action = BrowserViewAction::BackToDownloads;
         }
         ui.add_space(8.0);
@@ -143,9 +128,8 @@ pub fn render_browser_extensions_page(
         let color = if *is_err { p.status_err } else { p.status_ok };
         Frame::NONE
             .fill(p.bg_surface)
-            .stroke(Stroke::new(1.0_f32, color))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(Margin::symmetric(10, 6))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::symmetric(12, 8))
             .show(ui, |ui| {
                 ui.label(
                     egui::RichText::new(msg)

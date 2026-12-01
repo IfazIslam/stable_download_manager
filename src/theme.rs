@@ -32,6 +32,7 @@ pub enum AccentPreset {
 }
 
 impl AccentPreset {
+    #[allow(dead_code)]
     pub const ALL: [Self; 5] = [
         Self::Blue,
         Self::Teal,
@@ -40,6 +41,7 @@ impl AccentPreset {
         Self::Violet,
     ];
 
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Self::Blue => "Blue",
@@ -78,84 +80,49 @@ impl ThemePalette {
         Self::for_mode_and_accent(mode, AccentPreset::Blue)
     }
 
-    pub fn for_mode_and_accent(mode: ThemeMode, accent: AccentPreset) -> Self {
-        let (acc_dark, acc_light) = match accent {
-            AccentPreset::Blue => (
-                Color32::from_rgb(168, 199, 250), // Google Material 3 Blue Primary (Dark)
-                Color32::from_rgb(11, 87, 208),   // Google Blue 600 (Light)
-            ),
-            AccentPreset::Teal => (
-                Color32::from_rgb(128, 218, 228),
-                Color32::from_rgb(0, 104, 116),
-            ),
-            AccentPreset::Emerald => (
-                Color32::from_rgb(129, 224, 168),
-                Color32::from_rgb(20, 108, 46),
-            ),
-            AccentPreset::Amber => (
-                Color32::from_rgb(248, 200, 100),
-                Color32::from_rgb(176, 96, 0),
-            ),
-            AccentPreset::Violet => (
-                Color32::from_rgb(208, 188, 255), // Material 3 Baseline Violet
-                Color32::from_rgb(103, 80, 164),
-            ),
-        };
-        let acc = match mode {
-            ThemeMode::Dark => acc_dark,
-            ThemeMode::Light => acc_light,
-        };
-
-        let mut base = match mode {
+    pub fn for_mode_and_accent(mode: ThemeMode, _accent: AccentPreset) -> Self {
+        match mode {
             ThemeMode::Dark => Self {
                 mode,
-                bg_window: lerp_color(Color32::from_rgb(17, 19, 24), acc, 0.03),
-                bg_surface: lerp_color(Color32::from_rgb(24, 27, 35), acc, 0.045),
-                bg_elevated: lerp_color(Color32::from_rgb(31, 35, 46), acc, 0.06),
-                bg_toolbar: lerp_color(Color32::from_rgb(27, 31, 40), acc, 0.05),
-                bg_hover: lerp_color(Color32::from_rgb(41, 47, 62), acc, 0.10),
-                bg_active: lerp_color(Color32::from_rgb(52, 62, 84), acc, 0.18),
-                border_subtle: lerp_color(Color32::from_rgb(48, 54, 68), acc, 0.08),
-                border_highlight: lerp_color(Color32::from_rgb(90, 108, 140), acc, 0.45),
-                accent_primary: acc,
-                accent_soft: Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 36),
-                text_primary: Color32::from_rgb(227, 230, 238),
-                text_muted: Color32::from_rgb(154, 162, 178),
-                status_ok: Color32::from_rgb(129, 224, 168),
-                status_warn: Color32::from_rgb(248, 200, 100),
+                bg_window: Color32::from_rgb(13, 14, 18),   // Deep Google Obsidian
+                bg_surface: Color32::from_rgb(24, 26, 32),  // Material Surface Container
+                bg_elevated: Color32::from_rgb(32, 35, 43), // Material Surface Container High
+                bg_toolbar: Color32::from_rgb(30, 33, 41),  // Material Tonal Pill Fill
+                bg_hover: Color32::from_rgb(44, 49, 60),    // Material State Layer Hover
+                bg_active: Color32::from_rgb(0, 74, 119),   // Material 3 Primary Container (Dark)
+                border_subtle: Color32::TRANSPARENT,
+                border_highlight: Color32::from_rgba_unmultiplied(168, 199, 250, 96),
+                accent_primary: Color32::from_rgb(168, 199, 250), // Google Blue 200
+                accent_soft: Color32::from_rgba_unmultiplied(168, 199, 250, 34),
+                text_primary: Color32::from_rgb(227, 227, 227),
+                text_muted: Color32::from_rgb(154, 160, 166),
+                status_ok: Color32::from_rgb(129, 201, 149),
+                status_warn: Color32::from_rgb(253, 214, 99),
                 status_err: Color32::from_rgb(242, 139, 130),
-                glass_backdrop: Color32::from_rgba_unmultiplied(11, 13, 18, 165),
-                progress_track: lerp_color(Color32::from_rgb(38, 43, 56), acc, 0.08),
+                glass_backdrop: Color32::from_rgba_unmultiplied(8, 9, 12, 165),
+                progress_track: Color32::from_rgb(42, 46, 56),
             },
             ThemeMode::Light => Self {
                 mode,
-                bg_window: lerp_color(Color32::from_rgb(244, 247, 252), acc, 0.025),
-                bg_surface: Color32::from_rgb(255, 255, 255),
+                bg_window: Color32::from_rgb(240, 244, 249), // Google Workspace Canvas
+                bg_surface: Color32::from_rgb(255, 255, 255), // Elevated White Card
                 bg_elevated: Color32::from_rgb(255, 255, 255),
-                bg_toolbar: lerp_color(Color32::from_rgb(235, 240, 249), acc, 0.04),
-                bg_hover: lerp_color(Color32::from_rgb(222, 231, 246), acc, 0.09),
-                bg_active: lerp_color(Color32::from_rgb(202, 218, 244), acc, 0.16),
-                border_subtle: lerp_color(Color32::from_rgb(214, 221, 234), acc, 0.07),
-                border_highlight: lerp_color(Color32::from_rgb(110, 140, 195), acc, 0.45),
-                accent_primary: acc,
-                accent_soft: Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 26),
+                bg_toolbar: Color32::from_rgb(233, 238, 246), // Material Surface Container High
+                bg_hover: Color32::from_rgb(220, 228, 240),
+                bg_active: Color32::from_rgb(211, 227, 253), // Material 3 Primary Container (Light)
+                border_subtle: Color32::TRANSPARENT,
+                border_highlight: Color32::from_rgba_unmultiplied(11, 87, 208, 96),
+                accent_primary: Color32::from_rgb(11, 87, 208), // Google Blue 600
+                accent_soft: Color32::from_rgb(211, 227, 253),
                 text_primary: Color32::from_rgb(31, 31, 31),
                 text_muted: Color32::from_rgb(95, 99, 104),
-                status_ok: Color32::from_rgb(20, 108, 46),
+                status_ok: Color32::from_rgb(19, 115, 51),
                 status_warn: Color32::from_rgb(176, 96, 0),
-                status_err: Color32::from_rgb(179, 38, 30),
-                glass_backdrop: Color32::from_rgba_unmultiplied(24, 32, 48, 85),
-                progress_track: lerp_color(Color32::from_rgb(222, 229, 242), acc, 0.08),
+                status_err: Color32::from_rgb(197, 34, 31),
+                glass_backdrop: Color32::from_rgba_unmultiplied(20, 26, 38, 85),
+                progress_track: Color32::from_rgb(225, 230, 240),
             },
-        };
-        base.accent_primary = acc;
-        base.accent_soft = Color32::from_rgba_unmultiplied(
-            acc.r(),
-            acc.g(),
-            acc.b(),
-            if mode == ThemeMode::Dark { 36 } else { 26 },
-        );
-        base
+        }
     }
 }
 
@@ -169,20 +136,20 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     visuals.panel_fill = p.bg_window;
     visuals.extreme_bg_color = p.bg_surface;
     visuals.faint_bg_color = p.bg_toolbar;
-    visuals.window_stroke = Stroke::new(1.0_f32, p.border_subtle);
-    visuals.window_corner_radius = CornerRadius::same(10);
+    visuals.window_stroke = Stroke::NONE;
+    visuals.window_corner_radius = CornerRadius::same(16);
     visuals.widgets.noninteractive.bg_fill = p.bg_surface;
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border_subtle);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::NONE;
     visuals.widgets.inactive.bg_fill = p.bg_toolbar;
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border_subtle);
+    visuals.widgets.inactive.bg_stroke = Stroke::NONE;
     visuals.widgets.hovered.bg_fill = p.bg_hover;
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.border_highlight);
+    visuals.widgets.hovered.bg_stroke = Stroke::NONE;
     visuals.widgets.active.bg_fill = p.bg_active;
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent_primary);
+    visuals.widgets.active.bg_stroke = Stroke::NONE;
     visuals.selection.bg_fill = p.accent_soft;
     visuals.selection.stroke = Stroke::new(1.0_f32, p.accent_primary);
     visuals.slider_trailing_fill = true;

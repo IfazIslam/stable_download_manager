@@ -5,13 +5,13 @@ use std::thread;
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Margin, Pos2, Rect, Sense,
-    Stroke, StrokeKind, TextEdit, Vec2,
+    Stroke, TextEdit, Vec2,
 };
 
 use crate::config::{LocalStore, SyncState};
 use crate::icons::{draw_section_icon, draw_sync_icon};
 use crate::theme::{
-    anim_hover, anim_press, apply_theme, lerp_color, AccentPreset, ThemeMode, ThemePalette,
+    anim_hover, anim_press, apply_theme, lerp_color, ThemeMode, ThemePalette,
 };
 
 pub enum SettingsAction {
@@ -86,21 +86,6 @@ impl SettingsState {
     }
 }
 
-fn preset_swatch_color(preset: AccentPreset, mode: ThemeMode) -> Color32 {
-    match (preset, mode) {
-        (AccentPreset::Blue, ThemeMode::Dark) => Color32::from_rgb(168, 199, 250),
-        (AccentPreset::Blue, ThemeMode::Light) => Color32::from_rgb(11, 87, 208),
-        (AccentPreset::Teal, ThemeMode::Dark) => Color32::from_rgb(128, 218, 228),
-        (AccentPreset::Teal, ThemeMode::Light) => Color32::from_rgb(0, 104, 116),
-        (AccentPreset::Emerald, ThemeMode::Dark) => Color32::from_rgb(129, 224, 168),
-        (AccentPreset::Emerald, ThemeMode::Light) => Color32::from_rgb(20, 108, 46),
-        (AccentPreset::Amber, ThemeMode::Dark) => Color32::from_rgb(248, 200, 100),
-        (AccentPreset::Amber, ThemeMode::Light) => Color32::from_rgb(176, 96, 0),
-        (AccentPreset::Violet, ThemeMode::Dark) => Color32::from_rgb(208, 188, 255),
-        (AccentPreset::Violet, ThemeMode::Light) => Color32::from_rgb(103, 80, 164),
-    }
-}
-
 fn draw_back_arrow(painter: &egui::Painter, c: Pos2, color: Color32) {
     let s = Stroke::new(1.7_f32, color);
     painter.line_segment([Pos2::new(c.x - 5.0, c.y), Pos2::new(c.x + 5.0, c.y)], s);
@@ -141,16 +126,9 @@ fn back_button(ui: &mut egui::Ui, p: &ThemePalette) -> egui::Response {
     let r = rect.shrink(prs * 1.0);
 
     let bg = lerp_color(p.bg_surface, p.bg_hover, hov);
-    let border = lerp_color(p.border_subtle, p.accent_primary, hov * 0.75);
     let fg = lerp_color(p.text_primary, p.accent_primary, hov * 0.8);
 
-    ui.painter().rect_filled(r, CornerRadius::same(8), bg);
-    ui.painter().rect_stroke(
-        r,
-        CornerRadius::same(8),
-        Stroke::new(1.0_f32, border),
-        StrokeKind::Inside,
-    );
+    ui.painter().rect_filled(r, CornerRadius::same(15), bg);
     draw_back_arrow(ui.painter(), Pos2::new(r.left() + 17.0, r.center().y), fg);
     ui.painter().text(
         Pos2::new(r.left() + 30.0, r.center().y),
@@ -180,90 +158,22 @@ fn themed_button(
     let prs_t = anim_press(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
     let draw_rect = rect.shrink(prs_t * 1.0);
 
-    let (base_bg, base_border, fg) = if danger {
+    let (base_bg, fg) = if danger {
         (
-            Color32::from_rgba_unmultiplied(p.status_err.r(), p.status_err.g(), p.status_err.b(), 20),
-            Color32::from_rgba_unmultiplied(p.status_err.r(), p.status_err.g(), p.status_err.b(), 110),
+            Color32::from_rgba_unmultiplied(p.status_err.r(), p.status_err.g(), p.status_err.b(), 26),
             p.status_err,
         )
     } else if highlight {
-        (p.accent_soft, p.accent_primary, p.accent_primary)
+        (p.accent_soft, p.accent_primary)
     } else {
-        (p.bg_toolbar, p.border_subtle, p.text_primary)
+        (p.bg_toolbar, p.text_primary)
     };
 
     let bg = lerp_color(lerp_color(base_bg, p.bg_hover, hov_t), p.bg_active, prs_t);
-    let border = if danger {
-        lerp_color(base_border, p.status_err, hov_t)
-    } else {
-        lerp_color(base_border, p.border_highlight, hov_t)
-    };
 
-    ui.painter().rect_filled(draw_rect, CornerRadius::same(8), bg);
-    ui.painter().rect_stroke(
-        draw_rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0_f32, border),
-        StrokeKind::Inside,
-    );
+    ui.painter().rect_filled(draw_rect, CornerRadius::same(14), bg);
     ui.painter()
         .text(draw_rect.center(), Align2::CENTER_CENTER, label, font, fg);
-
-    resp.on_hover_cursor(CursorIcon::PointingHand)
-}
-
-fn accent_swatch_pill(
-    ui: &mut egui::Ui,
-    preset: AccentPreset,
-    selected: bool,
-    p: &ThemePalette,
-) -> egui::Response {
-    let swatch = preset_swatch_color(preset, p.mode);
-    let label = preset.label();
-    let font = FontId::proportional(11.5);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font.clone(), p.text_primary);
-    let desired = Vec2::new(galley.size().x + 36.0, 28.0);
-    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
-
-    let hov = anim_hover(ui.ctx(), resp.id, resp.hovered());
-    let prs = anim_press(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
-    let r = rect.shrink(prs * 1.0);
-
-    let bg = if selected {
-        p.accent_soft
-    } else {
-        lerp_color(p.bg_window, p.bg_hover, hov)
-    };
-    let border = if selected {
-        swatch
-    } else {
-        lerp_color(p.border_subtle, p.border_highlight, hov)
-    };
-
-    ui.painter().rect_filled(r, CornerRadius::same(8), bg);
-    ui.painter().rect_stroke(
-        r,
-        CornerRadius::same(8),
-        Stroke::new(if selected { 1.4_f32 } else { 1.0_f32 }, border),
-        StrokeKind::Inside,
-    );
-
-    let dot_c = Pos2::new(r.left() + 13.0, r.center().y);
-    ui.painter().circle_filled(dot_c, 5.5, swatch);
-    if selected {
-        ui.painter()
-            .circle_stroke(dot_c, 7.2, Stroke::new(1.1_f32, swatch));
-    }
-
-    ui.painter().text(
-        Pos2::new(dot_c.x + 11.0, r.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        font,
-        if selected { p.text_primary } else { p.text_muted },
-    );
 
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
@@ -311,16 +221,9 @@ fn modern_toggle(
     );
     let anim_t = ui.ctx().animate_bool(ui.id().with(("tog", id_salt)), *value);
 
-    let track_bg = lerp_color(p.bg_window, p.accent_primary, anim_t);
-    let track_border = lerp_color(p.border_highlight, p.accent_primary, anim_t);
+    let track_bg = lerp_color(p.progress_track, p.accent_primary, anim_t);
     ui.painter()
         .rect_filled(track_rect, CornerRadius::same(9), track_bg);
-    ui.painter().rect_stroke(
-        track_rect,
-        CornerRadius::same(9),
-        Stroke::new(1.0_f32, track_border),
-        StrokeKind::Inside,
-    );
 
     let thumb_x = track_rect.left() + 9.0 + anim_t * (track_size.x - 18.0);
     let thumb_col = if *value {
@@ -407,13 +310,7 @@ fn modern_slider_usize(
             Pos2::new(hit_rect.right() - pad, hit_rect.center().y + 3.0),
         );
         ui.painter()
-            .rect_filled(track_rect, CornerRadius::same(3), p.bg_window);
-        ui.painter().rect_stroke(
-            track_rect,
-            CornerRadius::same(3),
-            Stroke::new(1.0_f32, p.border_subtle),
-            StrokeKind::Inside,
-        );
+            .rect_filled(track_rect, CornerRadius::same(3), p.progress_track);
 
         let fill_right = track_rect.left() + track_rect.width() * frac;
         let fill_rect = Rect::from_min_max(
@@ -492,9 +389,8 @@ fn section_card(
 ) {
     Frame::NONE
         .fill(p.bg_surface)
-        .stroke(Stroke::new(1.0_f32, p.border_subtle))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(11))
+        .corner_radius(CornerRadius::same(16))
+        .inner_margin(Margin::same(12))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -553,9 +449,8 @@ fn path_row(
         let input_width = (ui.available_width() - browse_width - 10.0).max(120.0);
 
         Frame::NONE
-            .fill(p.bg_window)
-            .stroke(Stroke::new(1.0_f32, p.border_subtle))
-            .corner_radius(CornerRadius::same(8))
+            .fill(p.bg_toolbar)
+            .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.set_width((input_width - 20.0).max(80.0));
@@ -618,9 +513,8 @@ pub fn render_settings_page(
             };
             Frame::NONE
                 .fill(p.bg_surface)
-                .stroke(Stroke::new(1.0_f32, p.border_subtle))
-                .corner_radius(CornerRadius::same(8))
-                .inner_margin(Margin::symmetric(8, 4))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::symmetric(10, 5))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let (sync_rect, _) =
@@ -646,14 +540,14 @@ pub fn render_settings_page(
             section_card(
                 ui,
                 "Appearance & Theme",
-                "Material You color mode, accent swatch, and toolbar emphasis",
+                "Switch between Google Material Dark and Light themes",
                 0,
                 p,
                 |ui| {
                     ui.spacing_mut().item_spacing.y = 7.0;
                     ui.horizontal(|ui| {
                         ui.allocate_ui_with_layout(
-                            Vec2::new(82.0, 28.0),
+                            Vec2::new(82.0, 30.0),
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
                                 ui.label(
@@ -666,42 +560,31 @@ pub fn render_settings_page(
                         ui.spacing_mut().item_spacing.x = 8.0;
                         for mode in [ThemeMode::Dark, ThemeMode::Light] {
                             let selected = store.settings.theme_mode == mode;
-                            let desired = Vec2::new(88.0, 28.0);
+                            let desired = Vec2::new(96.0, 30.0);
                             let (r, resp) = ui.allocate_exact_size(desired, Sense::click());
                             let hov = anim_hover(ui.ctx(), resp.id, resp.hovered());
                             let bg = if selected {
-                                p.accent_soft
+                                p.bg_active
                             } else {
-                                lerp_color(p.bg_window, p.bg_hover, hov)
-                            };
-                            let border = if selected {
-                                p.accent_primary
-                            } else {
-                                lerp_color(p.border_subtle, p.border_highlight, hov)
+                                lerp_color(p.bg_toolbar, p.bg_hover, hov)
                             };
                             let fg = if selected {
                                 p.accent_primary
                             } else {
                                 p.text_primary
                             };
-                            ui.painter().rect_filled(r, CornerRadius::same(8), bg);
-                            ui.painter().rect_stroke(
-                                r,
-                                CornerRadius::same(8),
-                                Stroke::new(1.0_f32, border),
-                                StrokeKind::Inside,
-                            );
+                            ui.painter().rect_filled(r, CornerRadius::same(15), bg);
                             draw_mode_glyph(
                                 ui.painter(),
-                                Pos2::new(r.left() + 16.0, r.center().y),
+                                Pos2::new(r.left() + 18.0, r.center().y),
                                 mode == ThemeMode::Dark,
                                 fg,
                             );
                             ui.painter().text(
-                                Pos2::new(r.left() + 30.0, r.center().y),
+                                Pos2::new(r.left() + 34.0, r.center().y),
                                 Align2::LEFT_CENTER,
                                 mode.label(),
-                                FontId::proportional(11.5),
+                                FontId::proportional(12.0),
                                 fg,
                             );
                             if resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
@@ -713,36 +596,6 @@ pub fn render_settings_page(
                                 dirty = true;
                             }
                         }
-                    });
-
-                    ui.horizontal(|ui| {
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(82.0, 28.0),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                ui.label(
-                                    egui::RichText::new("Accent Color")
-                                        .font(FontId::proportional(11.5))
-                                        .color(p.text_muted),
-                                );
-                            },
-                        );
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                            for preset in AccentPreset::ALL {
-                                let selected = store.settings.accent_preset == preset;
-                                if accent_swatch_pill(ui, preset, selected, p).clicked()
-                                    && !selected
-                                {
-                                    store.settings.accent_preset = preset;
-                                    store.record_action(format!(
-                                        "[THEME] Accent -> {}",
-                                        preset.label()
-                                    ));
-                                    dirty = true;
-                                }
-                            }
-                        });
                     });
 
                     if modern_toggle(
@@ -1000,9 +853,8 @@ pub fn render_settings_page(
                         .enumerate()
                         {
                             Frame::NONE
-                                .fill(p.bg_window)
-                                .stroke(Stroke::new(1.0_f32, p.border_subtle))
-                                .corner_radius(CornerRadius::same(8))
+                                .fill(p.bg_toolbar)
+                                .corner_radius(CornerRadius::same(10))
                                 .inner_margin(Margin::symmetric(10, 7))
                                 .show(&mut cols[idx], |ui| {
                                     ui.set_min_width(ui.available_width());
