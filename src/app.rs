@@ -3078,6 +3078,13 @@ impl DownloadManagerApp {
                 self.store.record_action(format!("[RESUME] {title}"));
             }
         }
+        if let Ok(mut sh) = self.popup_shared.lock() {
+            for &id in &self.open_download_windows {
+                if let Some(item) = self.store.user_data.downloads.iter().find(|d| d.id == id) {
+                    sh.items.insert(id, item.clone());
+                }
+            }
+        }
         if let Some((dir, fname)) = to_open_folder {
             open_download_folder(&dir, fname.as_deref());
         }
@@ -3508,12 +3515,12 @@ fn render_deferred_popup(
     }
 
     egui::CentralPanel::default()
-        .frame(Frame::NONE.inner_margin(Margin::same(10)))
+        .frame(
+            Frame::NONE
+                .fill(p.bg_window)
+                .inner_margin(Margin::same(10)),
+        )
         .show(vp_ctx, |ui| {
-            let panel_rect = vp_ctx.screen_rect().with_min_y(36.0);
-            ui.painter()
-                .rect_filled(panel_rect, CornerRadius::ZERO, p.bg_window);
-
             ui.spacing_mut().item_spacing.y = 8.0;
 
             Frame::NONE
@@ -3896,12 +3903,12 @@ impl eframe::App for DownloadManagerApp {
         }
         self.tick_queue_scheduler();
 
-        // Smoothly glide progress bars for active downloads
+        // Monotonic progress tracking (visual smoothing runs at 100Hz in popup/UI)
         for item in &mut self.store.user_data.downloads {
             if item.status == DownloadStatus::Downloading {
                 let raw = item.raw_progress_fraction();
                 if raw > item.smooth_progress {
-                    item.smooth_progress += (raw - item.smooth_progress) * 0.24;
+                    item.smooth_progress = raw;
                 }
             }
         }

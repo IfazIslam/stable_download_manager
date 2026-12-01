@@ -248,6 +248,7 @@ impl DownloadManager {
     pub fn stop(&mut self, item: &mut DownloadItem) {
         if let Some(mut worker) = self.workers.remove(&item.id) {
             let pid = worker.child.id();
+            let _ = worker.child.kill();
             thread::spawn(move || {
                 #[cfg(windows)]
                 {
@@ -257,7 +258,6 @@ impl DownloadManager {
                         .creation_flags(0x0800_0000)
                         .output();
                 }
-                let _ = worker.child.kill();
                 let _ = worker.child.wait();
             });
         }
