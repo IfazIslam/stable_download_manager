@@ -1,10 +1,11 @@
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use eframe::egui::{
-    self, Align2, CornerRadius, CursorIcon, FontId, Frame, Margin, Sense, Stroke, StrokeKind,
-    TextEdit, Vec2,
+    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Margin, Pos2, Rect, Sense,
+    Stroke, StrokeKind, TextEdit, Vec2,
 };
 
 use crate::config::{LocalStore, SyncState};
@@ -85,61 +86,398 @@ impl SettingsState {
     }
 }
 
+fn preset_swatch_color(preset: AccentPreset, mode: ThemeMode) -> Color32 {
+    match (preset, mode) {
+        (AccentPreset::Blue, ThemeMode::Dark) => Color32::from_rgb(122, 174, 240),
+        (AccentPreset::Blue, ThemeMode::Light) => Color32::from_rgb(38, 108, 212),
+        (AccentPreset::Teal, ThemeMode::Dark) => Color32::from_rgb(76, 198, 214),
+        (AccentPreset::Teal, ThemeMode::Light) => Color32::from_rgb(14, 134, 158),
+        (AccentPreset::Emerald, ThemeMode::Dark) => Color32::from_rgb(86, 206, 144),
+        (AccentPreset::Emerald, ThemeMode::Light) => Color32::from_rgb(22, 152, 86),
+        (AccentPreset::Amber, ThemeMode::Dark) => Color32::from_rgb(242, 188, 72),
+        (AccentPreset::Amber, ThemeMode::Light) => Color32::from_rgb(196, 128, 12),
+        (AccentPreset::Violet, ThemeMode::Dark) => Color32::from_rgb(174, 134, 248),
+        (AccentPreset::Violet, ThemeMode::Light) => Color32::from_rgb(112, 62, 206),
+    }
+}
+
+fn draw_back_arrow(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let s = Stroke::new(1.7_f32, color);
+    painter.line_segment([Pos2::new(c.x - 5.0, c.y), Pos2::new(c.x + 5.0, c.y)], s);
+    painter.line_segment(
+        [Pos2::new(c.x - 5.0, c.y), Pos2::new(c.x - 0.5, c.y - 4.2)],
+        s,
+    );
+    painter.line_segment(
+        [Pos2::new(c.x - 5.0, c.y), Pos2::new(c.x - 0.5, c.y + 4.2)],
+        s,
+    );
+}
+
+fn draw_mode_glyph(painter: &egui::Painter, c: Pos2, is_dark: bool, color: Color32) {
+    if is_dark {
+        painter.circle_filled(c, 5.0, color);
+        painter.circle_filled(
+            Pos2::new(c.x + 2.6, c.y - 2.0),
+            4.0,
+            Color32::from_rgba_unmultiplied(0, 0, 0, 140),
+        );
+    } else {
+        painter.circle_stroke(c, 3.2, Stroke::new(1.4_f32, color));
+        for i in 0..8 {
+            let ang = (i as f32) * std::f32::consts::FRAC_PI_4;
+            let p1 = Pos2::new(c.x + ang.cos() * 4.8, c.y + ang.sin() * 4.8);
+            let p2 = Pos2::new(c.x + ang.cos() * 6.4, c.y + ang.sin() * 6.4);
+            painter.line_segment([p1, p2], Stroke::new(1.2_f32, color));
+        }
+    }
+}
+
+fn back_button(ui: &mut egui::Ui, p: &ThemePalette) -> egui::Response {
+    let desired = Vec2::new(86.0, 30.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+    let hov = anim_hover(ui.ctx(), resp.id, resp.hovered());
+    let prs = anim_press(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
+    let r = rect.shrink(prs * 1.0);
+
+    let bg = lerp_color(p.bg_surface, p.bg_hover, hov);
+    let border = lerp_color(p.border_subtle, p.accent_primary, hov * 0.75);
+    let fg = lerp_color(p.text_primary, p.accent_primary, hov * 0.8);
+
+    ui.painter().rect_filled(r, CornerRadius::same(8), bg);
+    ui.painter().rect_stroke(
+        r,
+        CornerRadius::same(8),
+        Stroke::new(1.0_f32, border),
+        StrokeKind::Inside,
+    );
+    draw_back_arrow(ui.painter(), Pos2::new(r.left() + 17.0, r.center().y), fg);
+    ui.painter().text(
+        Pos2::new(r.left() + 30.0, r.center().y),
+        Align2::LEFT_CENTER,
+        "Back",
+        FontId::proportional(12.0),
+        fg,
+    );
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
 fn themed_button(
     ui: &mut egui::Ui,
     label: &str,
     highlight: bool,
+    danger: bool,
     p: &ThemePalette,
 ) -> egui::Response {
     let font = FontId::proportional(11.5);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), p.text_primary);
-    let desired = Vec2::new(galley.size().x + 18.0, 26.0);
+    let desired = Vec2::new(galley.size().x + 22.0, 28.0);
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
 
     let hov_t = anim_hover(ui.ctx(), resp.id, resp.hovered());
     let prs_t = anim_press(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
     let draw_rect = rect.shrink(prs_t * 1.0);
 
-    let base_bg = if highlight { p.accent_soft } else { p.bg_toolbar };
-    let bg = lerp_color(
-        lerp_color(base_bg, p.bg_hover, hov_t),
-        p.bg_active,
-        prs_t,
-    );
-    let base_border = if highlight {
-        p.accent_primary
+    let (base_bg, base_border, fg) = if danger {
+        (
+            Color32::from_rgba_unmultiplied(p.status_err.r(), p.status_err.g(), p.status_err.b(), 20),
+            Color32::from_rgba_unmultiplied(p.status_err.r(), p.status_err.g(), p.status_err.b(), 110),
+            p.status_err,
+        )
+    } else if highlight {
+        (p.accent_soft, p.accent_primary, p.accent_primary)
     } else {
-        p.border_subtle
+        (p.bg_toolbar, p.border_subtle, p.text_primary)
     };
-    let border = lerp_color(base_border, p.border_highlight, hov_t);
 
-    ui.painter().rect_filled(draw_rect, CornerRadius::same(7), bg);
+    let bg = lerp_color(lerp_color(base_bg, p.bg_hover, hov_t), p.bg_active, prs_t);
+    let border = if danger {
+        lerp_color(base_border, p.status_err, hov_t)
+    } else {
+        lerp_color(base_border, p.border_highlight, hov_t)
+    };
+
+    ui.painter().rect_filled(draw_rect, CornerRadius::same(8), bg);
     ui.painter().rect_stroke(
         draw_rect,
-        CornerRadius::same(7),
+        CornerRadius::same(8),
         Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
+    ui.painter()
+        .text(draw_rect.center(), Align2::CENTER_CENTER, label, font, fg);
+
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn accent_swatch_pill(
+    ui: &mut egui::Ui,
+    preset: AccentPreset,
+    selected: bool,
+    p: &ThemePalette,
+) -> egui::Response {
+    let swatch = preset_swatch_color(preset, p.mode);
+    let label = preset.label();
+    let font = FontId::proportional(11.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.text_primary);
+    let desired = Vec2::new(galley.size().x + 36.0, 28.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+
+    let hov = anim_hover(ui.ctx(), resp.id, resp.hovered());
+    let prs = anim_press(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
+    let r = rect.shrink(prs * 1.0);
+
+    let bg = if selected {
+        p.accent_soft
+    } else {
+        lerp_color(p.bg_window, p.bg_hover, hov)
+    };
+    let border = if selected {
+        swatch
+    } else {
+        lerp_color(p.border_subtle, p.border_highlight, hov)
+    };
+
+    ui.painter().rect_filled(r, CornerRadius::same(8), bg);
+    ui.painter().rect_stroke(
+        r,
+        CornerRadius::same(8),
+        Stroke::new(if selected { 1.4_f32 } else { 1.0_f32 }, border),
+        StrokeKind::Inside,
+    );
+
+    let dot_c = Pos2::new(r.left() + 13.0, r.center().y);
+    ui.painter().circle_filled(dot_c, 5.5, swatch);
+    if selected {
+        ui.painter()
+            .circle_stroke(dot_c, 7.2, Stroke::new(1.1_f32, swatch));
+    }
+
     ui.painter().text(
-        draw_rect.center(),
-        Align2::CENTER_CENTER,
+        Pos2::new(dot_c.x + 11.0, r.center().y),
+        Align2::LEFT_CENTER,
         label,
         font,
-        if highlight {
-            p.accent_primary
-        } else {
-            p.text_primary
-        },
+        if selected { p.text_primary } else { p.text_muted },
     );
 
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn section_frame(
+fn modern_toggle(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    value: &mut bool,
+    title: &str,
+    subtitle: &str,
+    p: &ThemePalette,
+) -> bool {
+    let mut changed = false;
+    let width = ui.available_width();
+    let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(width, 36.0), Sense::click());
+    let hov = anim_hover(ui.ctx(), ui.id().with(("tog_row", id_salt)), resp.hovered());
+
+    if hov > 0.01 {
+        ui.painter().rect_filled(
+            row_rect,
+            CornerRadius::same(8),
+            lerp_color(Color32::TRANSPARENT, p.bg_hover, hov * 0.45),
+        );
+    }
+
+    ui.painter().text(
+        Pos2::new(row_rect.left() + 8.0, row_rect.top() + 11.0),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(12.0),
+        p.text_primary,
+    );
+    ui.painter().text(
+        Pos2::new(row_rect.left() + 8.0, row_rect.top() + 26.0),
+        Align2::LEFT_CENTER,
+        subtitle,
+        FontId::proportional(10.5),
+        p.text_muted,
+    );
+
+    let track_size = Vec2::new(38.0, 20.0);
+    let track_rect = Rect::from_center_size(
+        Pos2::new(row_rect.right() - 28.0, row_rect.center().y),
+        track_size,
+    );
+    let anim_t = ui.ctx().animate_bool(ui.id().with(("tog", id_salt)), *value);
+
+    let track_bg = lerp_color(p.bg_window, p.accent_primary, anim_t);
+    let track_border = lerp_color(p.border_highlight, p.accent_primary, anim_t);
+    ui.painter()
+        .rect_filled(track_rect, CornerRadius::same(10), track_bg);
+    ui.painter().rect_stroke(
+        track_rect,
+        CornerRadius::same(10),
+        Stroke::new(1.0_f32, track_border),
+        StrokeKind::Inside,
+    );
+
+    let thumb_x = track_rect.left() + 10.0 + anim_t * (track_size.x - 20.0);
+    let thumb_col = if *value { Color32::WHITE } else { p.text_muted };
+    ui.painter()
+        .circle_filled(Pos2::new(thumb_x, track_rect.center().y), 6.8, thumb_col);
+
+    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        *value = !*value;
+        changed = true;
+    }
+    changed
+}
+
+fn modern_slider_usize(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    label: &str,
+    value: &mut usize,
+    range: RangeInclusive<usize>,
+    unit: &str,
+    p: &ThemePalette,
+) -> bool {
+    let mut changed = false;
+    let min = *range.start() as f32;
+    let max = (*range.end() as f32).max(min + 1.0);
+    let mut frac = ((*value as f32 - min) / (max - min)).clamp(0.0, 1.0);
+
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(label)
+                    .font(FontId::proportional(11.5))
+                    .color(p.text_primary),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let badge = format!("{} {unit}", *value);
+                let font = FontId::proportional(11.0);
+                let g = ui
+                    .painter()
+                    .layout_no_wrap(badge.clone(), font.clone(), p.accent_primary);
+                let (br, _) = ui.allocate_exact_size(
+                    Vec2::new(g.size().x + 14.0, 20.0),
+                    Sense::hover(),
+                );
+                ui.painter()
+                    .rect_filled(br, CornerRadius::same(6), p.accent_soft);
+                ui.painter()
+                    .text(br.center(), Align2::CENTER_CENTER, badge, font, p.accent_primary);
+            });
+        });
+
+        let bar_w = ui.available_width();
+        let (hit_rect, resp) =
+            ui.allocate_exact_size(Vec2::new(bar_w, 22.0), Sense::click_and_drag());
+        let hov = anim_hover(ui.ctx(), ui.id().with(("sld_h", id_salt)), resp.hovered());
+
+        if resp.clicked() || resp.dragged() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let pad = 7.0;
+                let usable = (hit_rect.width() - pad * 2.0).max(1.0);
+                let new_frac = ((pos.x - (hit_rect.left() + pad)) / usable).clamp(0.0, 1.0);
+                let new_val = (min + new_frac * (max - min)).round() as usize;
+                let clamped = new_val.clamp(*range.start(), *range.end());
+                if clamped != *value {
+                    *value = clamped;
+                    changed = true;
+                }
+                frac = ((*value as f32 - min) / (max - min)).clamp(0.0, 1.0);
+            }
+        }
+
+        let pad = 7.0;
+        let track_rect = Rect::from_min_max(
+            Pos2::new(hit_rect.left() + pad, hit_rect.center().y - 3.0),
+            Pos2::new(hit_rect.right() - pad, hit_rect.center().y + 3.0),
+        );
+        ui.painter()
+            .rect_filled(track_rect, CornerRadius::same(3), p.bg_window);
+        ui.painter().rect_stroke(
+            track_rect,
+            CornerRadius::same(3),
+            Stroke::new(1.0_f32, p.border_subtle),
+            StrokeKind::Inside,
+        );
+
+        let fill_right = track_rect.left() + track_rect.width() * frac;
+        let fill_rect = Rect::from_min_max(
+            track_rect.min,
+            Pos2::new(fill_right.max(track_rect.left()), track_rect.max.y),
+        );
+        ui.painter()
+            .rect_filled(fill_rect, CornerRadius::same(3), p.accent_primary);
+
+        let thumb_c = Pos2::new(fill_right, hit_rect.center().y);
+        let thumb_r = 6.5 + hov * 1.2;
+        ui.painter()
+            .circle_filled(thumb_c, thumb_r + 2.0, p.accent_soft);
+        ui.painter()
+            .circle_filled(thumb_c, thumb_r, Color32::WHITE);
+        ui.painter().circle_stroke(
+            thumb_c,
+            thumb_r,
+            Stroke::new(1.8_f32, p.accent_primary),
+        );
+
+        let cursor = if resp.dragged() {
+            CursorIcon::Grabbing
+        } else {
+            CursorIcon::Grab
+        };
+        resp.on_hover_cursor(cursor);
+    });
+
+    changed
+}
+
+fn modern_slider_u32(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    label: &str,
+    value: &mut u32,
+    range: RangeInclusive<u32>,
+    unit: &str,
+    p: &ThemePalette,
+) -> bool {
+    let mut tmp = *value as usize;
+    let r = (*range.start() as usize)..=(*range.end() as usize);
+    let changed = modern_slider_usize(ui, id_salt, label, &mut tmp, r, unit, p);
+    if changed {
+        *value = tmp as u32;
+    }
+    changed
+}
+
+fn modern_slider_u64(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    label: &str,
+    value: &mut u64,
+    range: RangeInclusive<u64>,
+    unit: &str,
+    p: &ThemePalette,
+) -> bool {
+    let mut tmp = *value as usize;
+    let r = (*range.start() as usize)..=(*range.end() as usize);
+    let changed = modern_slider_usize(ui, id_salt, label, &mut tmp, r, unit, p);
+    if changed {
+        *value = tmp as u64;
+    }
+    changed
+}
+
+fn section_card(
     ui: &mut egui::Ui,
     title: &str,
+    subtitle: &str,
     icon_kind: u8,
     p: &ThemePalette,
     add_contents: impl FnOnce(&mut egui::Ui),
@@ -147,24 +485,32 @@ fn section_frame(
     Frame::NONE
         .fill(p.bg_surface)
         .stroke(Stroke::new(1.0_f32, p.border_subtle))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(11))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::same(14))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                let (ir, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                draw_section_icon(ui.painter(), ir.center(), icon_kind, p.accent_primary);
-                ui.add_space(2.0);
-                ui.label(
-                    egui::RichText::new(title)
-                        .font(FontId::proportional(12.5))
-                        .strong()
-                        .color(p.accent_primary),
-                );
+                let (badge_r, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(badge_r, CornerRadius::same(8), p.accent_soft);
+                draw_section_icon(ui.painter(), badge_r.center(), icon_kind, p.accent_primary);
+                ui.add_space(6.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.label(
+                        egui::RichText::new(title)
+                            .font(FontId::proportional(13.0))
+                            .strong()
+                            .color(p.text_primary),
+                    );
+                    ui.label(
+                        egui::RichText::new(subtitle)
+                            .font(FontId::proportional(11.0))
+                            .color(p.text_muted),
+                    );
+                });
             });
-            ui.add_space(3.0);
-            ui.separator();
-            ui.add_space(5.0);
+            ui.add_space(10.0);
             add_contents(ui);
         });
 }
@@ -184,13 +530,13 @@ fn path_row(
     let mut result = PathRowResult::Unchanged;
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
-            Vec2::new(152.0, 26.0),
+            Vec2::new(136.0, 28.0),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.label(
                     egui::RichText::new(label)
                         .font(FontId::proportional(11.5))
-                        .color(p.text_primary),
+                        .color(p.text_muted),
                 );
             },
         );
@@ -201,10 +547,10 @@ fn path_row(
         Frame::NONE
             .fill(p.bg_window)
             .stroke(Stroke::new(1.0_f32, p.border_subtle))
-            .corner_radius(CornerRadius::same(7))
-            .inner_margin(Margin::symmetric(8, 5))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
-                ui.set_width((input_width - 16.0).max(80.0));
+                ui.set_width((input_width - 20.0).max(80.0));
                 let resp = ui.add(
                     TextEdit::singleline(value)
                         .frame(false)
@@ -217,7 +563,7 @@ fn path_row(
                 }
             });
 
-        if themed_button(ui, "Browse...", false, p).clicked() {
+        if themed_button(ui, "Browse", false, false, p).clicked() {
             result = PathRowResult::BrowseClicked;
         }
     });
@@ -236,287 +582,370 @@ pub fn render_settings_page(
     let mut dirty = false;
 
     ui.horizontal(|ui| {
-        if themed_button(ui, "< Back", false, p).clicked() {
+        if back_button(ui, p).clicked() {
             action = SettingsAction::BackToDownloads;
         }
-        ui.add_space(8.0);
-        ui.label(
-            egui::RichText::new("Settings")
-                .font(FontId::proportional(15.0))
-                .strong()
-                .color(p.text_primary),
-        );
+        ui.add_space(10.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(
+                egui::RichText::new("Settings")
+                    .font(FontId::proportional(16.0))
+                    .strong()
+                    .color(p.text_primary),
+            );
+            ui.label(
+                egui::RichText::new("Appearance, storage paths, download engine, and privacy")
+                    .font(FontId::proportional(11.0))
+                    .color(p.text_muted),
+            );
+        });
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let (sync_rect, sync_resp) =
-                ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-            draw_sync_icon(ui, sync_rect.center(), store.sync_state, p);
-            let tip = match store.sync_state {
-                SyncState::Synced => "Local store synced",
-                SyncState::Pending => "Syncing changes...",
-                SyncState::Saving => "Saving to disk...",
-                SyncState::Error => "Sync error",
+            let sync_label = match store.sync_state {
+                SyncState::Synced => "Synced",
+                SyncState::Pending => "Pending",
+                SyncState::Saving => "Saving",
+                SyncState::Error => "Sync Error",
             };
-            sync_resp.on_hover_text(tip);
+            Frame::NONE
+                .fill(p.bg_surface)
+                .stroke(Stroke::new(1.0_f32, p.border_subtle))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(8, 4))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (sync_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                        draw_sync_icon(ui, sync_rect.center(), store.sync_state, p);
+                        ui.label(
+                            egui::RichText::new(sync_label)
+                                .font(FontId::proportional(11.0))
+                                .color(p.text_muted),
+                        );
+                    });
+                });
         });
     });
 
-    ui.add_space(8.0);
+    ui.add_space(10.0);
 
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.spacing_mut().item_spacing.y = 10.0;
 
-            section_frame(ui, "Appearance & Theme", 0, p, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("Theme:")
-                            .font(FontId::proportional(11.5))
-                            .color(p.text_muted),
-                    );
-                    for mode in [ThemeMode::Dark, ThemeMode::Light] {
-                        let selected = store.settings.theme_mode == mode;
-                        if themed_button(ui, mode.label(), selected, p).clicked() && !selected {
-                            store.settings.theme_mode = mode;
-                            apply_theme(ui.ctx(), mode);
-                            store.record_action(format!("[THEME] Switched to {}", mode.label()));
-                            dirty = true;
+            section_card(
+                ui,
+                "Appearance & Theme",
+                "Choose color mode, accent swatch, and toolbar emphasis",
+                0,
+                p,
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 10.0;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                        ui.label(
+                            egui::RichText::new("Mode")
+                                .font(FontId::proportional(11.5))
+                                .color(p.text_muted),
+                        );
+                        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                            let selected = store.settings.theme_mode == mode;
+                            let desired = Vec2::new(86.0, 28.0);
+                            let (r, resp) = ui.allocate_exact_size(desired, Sense::click());
+                            let hov = anim_hover(ui.ctx(), resp.id, resp.hovered());
+                            let bg = if selected {
+                                p.accent_soft
+                            } else {
+                                lerp_color(p.bg_window, p.bg_hover, hov)
+                            };
+                            let border = if selected {
+                                p.accent_primary
+                            } else {
+                                lerp_color(p.border_subtle, p.border_highlight, hov)
+                            };
+                            let fg = if selected {
+                                p.accent_primary
+                            } else {
+                                p.text_primary
+                            };
+                            ui.painter().rect_filled(r, CornerRadius::same(8), bg);
+                            ui.painter().rect_stroke(
+                                r,
+                                CornerRadius::same(8),
+                                Stroke::new(1.0_f32, border),
+                                StrokeKind::Inside,
+                            );
+                            draw_mode_glyph(
+                                ui.painter(),
+                                Pos2::new(r.left() + 16.0, r.center().y),
+                                mode == ThemeMode::Dark,
+                                fg,
+                            );
+                            ui.painter().text(
+                                Pos2::new(r.left() + 30.0, r.center().y),
+                                Align2::LEFT_CENTER,
+                                mode.label(),
+                                FontId::proportional(11.5),
+                                fg,
+                            );
+                            if resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
+                                && !selected
+                            {
+                                store.settings.theme_mode = mode;
+                                apply_theme(ui.ctx(), mode);
+                                store.record_action(format!("[THEME] Switched to {}", mode.label()));
+                                dirty = true;
+                            }
                         }
-                    }
-                    ui.add_space(10.0);
-                    ui.label(
-                        egui::RichText::new("Accent:")
-                            .font(FontId::proportional(11.5))
-                            .color(p.text_muted),
-                    );
-                    for preset in AccentPreset::ALL {
-                        let selected = store.settings.accent_preset == preset;
-                        if themed_button(ui, preset.label(), selected, p).clicked() && !selected {
-                            store.settings.accent_preset = preset;
-                            store.record_action(format!("[THEME] Accent -> {}", preset.label()));
-                            dirty = true;
+
+                        ui.add_space(10.0);
+                        ui.label(
+                            egui::RichText::new("Accent")
+                                .font(FontId::proportional(11.5))
+                                .color(p.text_muted),
+                        );
+                        for preset in AccentPreset::ALL {
+                            let selected = store.settings.accent_preset == preset;
+                            if accent_swatch_pill(ui, preset, selected, p).clicked() && !selected {
+                                store.settings.accent_preset = preset;
+                                store.record_action(format!(
+                                    "[THEME] Accent -> {}",
+                                    preset.label()
+                                ));
+                                dirty = true;
+                            }
                         }
-                    }
-                });
-                if ui
-                    .checkbox(
+                    });
+
+                    if modern_toggle(
+                        ui,
+                        "colored_toolbar",
                         &mut store.settings.colored_toolbar,
-                        egui::RichText::new("Highlight key toolbar buttons (New Download, Resume, Settings)")
-                            .font(FontId::proportional(11.5))
-                            .color(p.text_primary),
-                    )
-                    .changed()
-                {
-                    dirty = true;
-                }
-            });
-
-            section_frame(ui, "Storage, Cache & Local Sync", 1, p, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-
-                match path_row(ui, "Download Folder:", &mut store.settings.download_dir, p) {
-                    PathRowResult::Edited => dirty = true,
-                    PathRowResult::BrowseClicked => {
-                        let current = store.settings.download_dir.clone();
-                        state.pick_folder(FolderTarget::DownloadDir, &current);
-                    }
-                    PathRowResult::Unchanged => {}
-                }
-                match path_row(ui, "Temp / Chunks Dir:", &mut store.settings.temp_dir, p) {
-                    PathRowResult::Edited => dirty = true,
-                    PathRowResult::BrowseClicked => {
-                        let current = store.settings.temp_dir.clone();
-                        state.pick_folder(FolderTarget::TempDir, &current);
-                    }
-                    PathRowResult::Unchanged => {}
-                }
-                match path_row(ui, "Cache Directory:", &mut store.settings.cache_dir, p) {
-                    PathRowResult::Edited => dirty = true,
-                    PathRowResult::BrowseClicked => {
-                        let current = store.settings.cache_dir.clone();
-                        state.pick_folder(FolderTarget::CacheDir, &current);
-                    }
-                    PathRowResult::Unchanged => {}
-                }
-                match path_row(ui, "User Data Dir:", &mut store.settings.user_data_dir, p) {
-                    PathRowResult::Edited => dirty = true,
-                    PathRowResult::BrowseClicked => {
-                        let current = store.settings.user_data_dir.clone();
-                        state.pick_folder(FolderTarget::UserDataDir, &current);
-                    }
-                    PathRowResult::Unchanged => {}
-                }
-
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("Debounce (ms):")
-                            .font(FontId::proportional(11.5))
-                            .color(p.text_muted),
-                    );
-                    if ui
-                        .add(egui::Slider::new(&mut store.settings.sync_debounce_ms, 50..=2000))
-                        .changed()
-                    {
+                        "Highlight primary toolbar buttons",
+                        "Accent-tint New Download, Resume, and Settings buttons in the main bar",
+                        p,
+                    ) {
                         dirty = true;
                     }
-                    ui.add_space(12.0);
-                    ui.label(
-                        egui::RichText::new("Max Cache (MB):")
-                            .font(FontId::proportional(11.5))
-                            .color(p.text_muted),
-                    );
-                    if ui
-                        .add(egui::Slider::new(&mut store.settings.max_cache_mb, 64..=4096))
-                        .changed()
-                    {
-                        dirty = true;
-                    }
-                });
+                },
+            );
 
-                ui.horizontal_wrapped(|ui| {
-                    if themed_button(ui, "Flush Sync", true, p).clicked() {
-                        store.flush_now();
-                        store.record_action("[SYNC] Manual flush to local store");
-                    }
-                    if themed_button(ui, "Clear Cache", false, p).clicked() {
-                        store.clear_cache();
-                        store.record_action("[CACHE] Cache directory cleared");
-                    }
-                    if themed_button(ui, "Clear Temp Folder", false, p).clicked() {
-                        store.clear_temp();
-                        store.record_action("[TEMP] Temporary folder cleared");
-                    }
-                    if themed_button(ui, "Clear Download List", false, p).clicked() {
-                        action = SettingsAction::ClearDownloadList;
-                    }
-                    let kb = store.cache_bytes as f64 / 1024.0;
-                    ui.label(
-                        egui::RichText::new(format!("Cache: {kb:.1} KB"))
-                            .font(FontId::proportional(11.0))
-                            .color(p.text_muted),
-                    );
-                });
-
-                if let Some(err) = &store.last_error {
-                    ui.label(
-                        egui::RichText::new(format!("Error: {err}"))
-                            .font(FontId::proportional(11.5))
-                            .color(p.status_err),
-                    );
-                }
-            });
-
-            section_frame(ui, "Downloads & Concurrency", 2, p, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("Max Concurrent:")
-                            .font(FontId::proportional(11.5))
-                            .color(p.text_muted),
-                    );
-                    if ui
-                        .add(egui::Slider::new(
+            section_card(
+                ui,
+                "Downloads & Concurrency",
+                "Tune parallel connections, chunking, and automatic file sorting",
+                2,
+                p,
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    ui.columns(2, |cols| {
+                        if modern_slider_u32(
+                            &mut cols[0],
+                            "max_concurrent",
+                            "Max Concurrent Downloads",
                             &mut store.settings.max_concurrent_downloads,
                             1..=16,
-                        ))
-                        .changed()
-                    {
-                        dirty = true;
-                    }
-                    ui.add_space(12.0);
-                    ui.label(
-                        egui::RichText::new("Segments:")
-                            .font(FontId::proportional(11.5))
-                            .color(p.text_muted),
-                    );
-                    if ui
-                        .add(egui::Slider::new(
+                            "tasks",
+                            p,
+                        ) {
+                            dirty = true;
+                        }
+                        if modern_slider_u32(
+                            &mut cols[1],
+                            "segments",
+                            "Segments per Download",
                             &mut store.settings.segments_per_download,
                             1..=32,
-                        ))
-                        .changed()
-                    {
+                            "parts",
+                            p,
+                        ) {
+                            dirty = true;
+                        }
+                    });
+                    if modern_toggle(
+                        ui,
+                        "auto_cat",
+                        &mut store.settings.auto_categorize,
+                        "Auto-categorize downloads",
+                        "Sort completed files into Videos, Music, Archives, Documents, and Programs",
+                        p,
+                    ) {
                         dirty = true;
                     }
-                });
-                ui.horizontal(|ui| {
-                    if ui
-                        .checkbox(
-                            &mut store.settings.auto_categorize,
-                            egui::RichText::new("Auto-categorize downloads")
-                                .font(FontId::proportional(11.5))
-                                .color(p.text_primary),
-                        )
-                        .changed()
-                    {
+                    if modern_toggle(
+                        ui,
+                        "local_first",
+                        &mut store.settings.local_first_sync,
+                        "Local-first instant sync",
+                        "Persist download state and queue progress immediately to local storage",
+                        p,
+                    ) {
                         dirty = true;
                     }
-                    if ui
-                        .checkbox(
-                            &mut store.settings.local_first_sync,
-                            egui::RichText::new("Local-first instant sync")
-                                .font(FontId::proportional(11.5))
-                                .color(p.text_primary),
-                        )
-                        .changed()
-                    {
-                        dirty = true;
-                    }
-                });
-            });
+                },
+            );
 
-            section_frame(ui, "Browser Extensions & Privacy", 3, p, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.horizontal_wrapped(|ui| {
-                    let mut net_allowed = store.settings.internet_access_granted.unwrap_or(false);
-                    if ui
-                        .checkbox(
-                            &mut net_allowed,
-                            egui::RichText::new("Allow Internet Access")
+            section_card(
+                ui,
+                "Storage, Cache & Paths",
+                "Manage output folders, temporary chunk storage, and local cache limits",
+                1,
+                p,
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+
+                    match path_row(ui, "Download Folder", &mut store.settings.download_dir, p) {
+                        PathRowResult::Edited => dirty = true,
+                        PathRowResult::BrowseClicked => {
+                            let current = store.settings.download_dir.clone();
+                            state.pick_folder(FolderTarget::DownloadDir, &current);
+                        }
+                        PathRowResult::Unchanged => {}
+                    }
+                    match path_row(ui, "Temp / Chunks Dir", &mut store.settings.temp_dir, p) {
+                        PathRowResult::Edited => dirty = true,
+                        PathRowResult::BrowseClicked => {
+                            let current = store.settings.temp_dir.clone();
+                            state.pick_folder(FolderTarget::TempDir, &current);
+                        }
+                        PathRowResult::Unchanged => {}
+                    }
+                    match path_row(ui, "Cache Directory", &mut store.settings.cache_dir, p) {
+                        PathRowResult::Edited => dirty = true,
+                        PathRowResult::BrowseClicked => {
+                            let current = store.settings.cache_dir.clone();
+                            state.pick_folder(FolderTarget::CacheDir, &current);
+                        }
+                        PathRowResult::Unchanged => {}
+                    }
+                    match path_row(ui, "User Data Dir", &mut store.settings.user_data_dir, p) {
+                        PathRowResult::Edited => dirty = true,
+                        PathRowResult::BrowseClicked => {
+                            let current = store.settings.user_data_dir.clone();
+                            state.pick_folder(FolderTarget::UserDataDir, &current);
+                        }
+                        PathRowResult::Unchanged => {}
+                    }
+
+                    ui.add_space(2.0);
+                    ui.columns(2, |cols| {
+                        if modern_slider_u64(
+                            &mut cols[0],
+                            "sync_debounce",
+                            "Sync Debounce",
+                            &mut store.settings.sync_debounce_ms,
+                            50..=2000,
+                            "ms",
+                            p,
+                        ) {
+                            dirty = true;
+                        }
+                        if modern_slider_u32(
+                            &mut cols[1],
+                            "max_cache",
+                            "Max Cache Size",
+                            &mut store.settings.max_cache_mb,
+                            64..=4096,
+                            "MB",
+                            p,
+                        ) {
+                            dirty = true;
+                        }
+                    });
+
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                        if themed_button(ui, "Flush Sync", true, false, p).clicked() {
+                            store.flush_now();
+                            store.record_action("[SYNC] Manual flush to local store");
+                        }
+                        if themed_button(ui, "Clear Cache", false, false, p).clicked() {
+                            store.clear_cache();
+                            store.record_action("[CACHE] Cache directory cleared");
+                        }
+                        if themed_button(ui, "Clear Temp", false, false, p).clicked() {
+                            store.clear_temp();
+                            store.record_action("[TEMP] Temporary folder cleared");
+                        }
+                        if themed_button(ui, "Clear Download List", false, true, p).clicked() {
+                            action = SettingsAction::ClearDownloadList;
+                        }
+                        let kb = store.cache_bytes as f64 / 1024.0;
+                        ui.label(
+                            egui::RichText::new(format!("Used: {kb:.1} KB"))
+                                .font(FontId::proportional(11.0))
+                                .color(p.text_muted),
+                        );
+                    });
+
+                    if let Some(err) = &store.last_error {
+                        ui.label(
+                            egui::RichText::new(format!("Error: {err}"))
                                 .font(FontId::proportional(11.5))
-                                .color(p.text_primary),
-                        )
-                        .changed()
-                    {
+                                .color(p.status_err),
+                        );
+                    }
+                },
+            );
+
+            section_card(
+                ui,
+                "Browser Extensions & Privacy",
+                "Control network permissions, extension bridge, and saved preferences",
+                3,
+                p,
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    let mut net_allowed = store.settings.internet_access_granted.unwrap_or(false);
+                    if modern_toggle(
+                        ui,
+                        "net_access",
+                        &mut net_allowed,
+                        "Allow Internet Access",
+                        "Permit downloading files, analyzing links, and checking for app updates",
+                        p,
+                    ) {
                         store.settings.internet_access_granted = Some(net_allowed);
                         dirty = true;
                     }
-                    if ui
-                        .checkbox(
-                            &mut store.settings.remember_last_category,
-                            egui::RichText::new("Remember last category")
-                                .font(FontId::proportional(11.5))
-                                .color(p.text_primary),
-                        )
-                        .changed()
-                    {
+                    if modern_toggle(
+                        ui,
+                        "remember_cat",
+                        &mut store.settings.remember_last_category,
+                        "Remember last selected category",
+                        "Restore your active sidebar filter when reopening Stable Download Manager",
+                        p,
+                    ) {
                         dirty = true;
                     }
-                    if ui
-                        .checkbox(
-                            &mut store.settings.persist_action_history,
-                            egui::RichText::new("Persist history")
-                                .font(FontId::proportional(11.5))
-                                .color(p.text_primary),
-                        )
-                        .changed()
-                    {
+                    if modern_toggle(
+                        ui,
+                        "persist_hist",
+                        &mut store.settings.persist_action_history,
+                        "Persist action history",
+                        "Keep activity log entries in local storage across restarts",
+                        p,
+                    ) {
                         dirty = true;
                     }
-                });
-                ui.horizontal(|ui| {
-                    if themed_button(ui, "Browser Extensions Setup", true, p).clicked() {
-                        action = SettingsAction::OpenBrowserExtensions;
-                    }
-                    if themed_button(ui, "Reset Defaults", false, p).clicked() {
-                        store.reset_defaults();
-                        apply_theme(ui.ctx(), store.settings.theme_mode);
-                        store.record_action("[SETTINGS] Reset to defaults");
-                    }
-                });
-            });
+
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if themed_button(ui, "Browser Extensions Setup", true, false, p).clicked()
+                        {
+                            action = SettingsAction::OpenBrowserExtensions;
+                        }
+                        if themed_button(ui, "Reset Defaults", false, true, p).clicked() {
+                            store.reset_defaults();
+                            apply_theme(ui.ctx(), store.settings.theme_mode);
+                            store.record_action("[SETTINGS] Reset to defaults");
+                        }
+                    });
+                },
+            );
         });
 
     if dirty {
