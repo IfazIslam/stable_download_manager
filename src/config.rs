@@ -233,7 +233,9 @@ impl LocalStore {
             }
         }
 
-        let cache_bytes = dir_size_bytes(Path::new(&settings.cache_dir));
+        let cache_bytes = dir_size_bytes(Path::new(&settings.cache_dir))
+            + dir_size_bytes(Path::new(&settings.temp_dir))
+            + part_files_size_bytes(Path::new(&settings.download_dir));
 
         let (job_tx, job_rx) = mpsc::channel::<PersistJob>();
         let (res_tx, res_rx) = mpsc::channel::<PersistResult>();
@@ -418,8 +420,34 @@ fn save_all_atomic(
     if let Err(e) = write_json_atomic(&user_data_dir.join("user_data.json"), user_data) {
         return PersistResult::Error(format!("user_data: {e}"));
     }
-    let cache_bytes = dir_size_bytes(cache_dir);
+    let cache_bytes = dir_size_bytes(cache_dir)
+        + dir_size_bytes(Path::new(&settings.temp_dir))
+        + part_files_size_bytes(Path::new(&settings.download_dir));
     PersistResult::Saved { cache_bytes }
+}
+
+fn part_files_size_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0_u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                let lower = name.to_ascii_lowercase();
+                if lower.ends_with(".part")
+                    || lower.ends_with(".ytdl")
+                    || lower.ends_with(".sdm_part")
+                {
+                    if let Ok(meta) = entry.metadata() {
+                        total = total.saturating_add(meta.len());
+                    }
+                }
+            }
+        }
+    }
+    total
 }
 
 fn clear_cache_dir(cache_dir: &Path) -> PersistResult {

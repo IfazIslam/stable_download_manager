@@ -592,22 +592,62 @@ pub fn detect_category(url: &str, filename: Option<&str>) -> Category {
 }
 
 pub fn delete_downloaded_file(item: &DownloadItem) -> Result<(), String> {
-    let fname = item
-        .filename
-        .as_deref()
-        .or(item.custom_filename.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if let Some(name) = fname {
-        let full = PathBuf::from(&item.output_dir).join(name);
-        if full.exists() {
-            std::fs::remove_file(&full).map_err(|e| format!("Failed to delete file: {e}"))?;
+    let mut candidates: Vec<String> = Vec::new();
+    for raw in [
+        item.filename.as_deref(),
+        item.custom_filename.as_deref(),
+        Some(item.title.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            candidates.push(trimmed.to_owned());
+            if let Some((stem, _)) = trimmed.rsplit_once('.') {
+                if !stem.is_empty() {
+                    candidates.push(stem.to_owned());
+                }
+            }
         }
     }
+
+    let mut dirs_to_clean = Vec::new();
+    if !item.output_dir.trim().is_empty() {
+        dirs_to_clean.push(PathBuf::from(&item.output_dir));
+    }
     if !item.temp_dir.trim().is_empty() {
-        let temp = PathBuf::from(&item.temp_dir);
-        if temp.exists() && temp != PathBuf::from(&item.output_dir) {
-            let _ = std::fs::remove_dir_all(&temp);
+        let t = PathBuf::from(&item.temp_dir);
+        if !dirs_to_clean.contains(&t) {
+            dirs_to_clean.push(t);
+        }
+    }
+
+    for dir in dirs_to_clean {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let lower = fname.to_ascii_lowercase();
+            let is_part = lower.ends_with(".part")
+                || lower.ends_with(".ytdl")
+                || lower.ends_with(".tmp")
+                || lower.ends_with(".sdm_part");
+            let matches_exact = candidates.iter().any(|c| fname == c);
+            let matches_part = is_part
+                && candidates
+                    .iter()
+                    .any(|c| fname == format!("{c}.part") || fname.starts_with(&format!("{c}.")));
+            if matches_exact || matches_part {
+                let _ = std::fs::remove_file(&path);
+            }
         }
     }
     Ok(())

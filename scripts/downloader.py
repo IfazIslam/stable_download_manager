@@ -479,7 +479,8 @@ def main() -> int:
         "logger": QuietLogger(),
         "http_headers": {"User-Agent": USER_AGENT},
         "concurrent_fragment_downloads": max(1, min(args.segments, 32)),
-        "http_chunk_size": 10 * 1024 * 1024,
+        "http_chunk_size": 512 * 1024,
+        "buffersize": 64 * 1024,
         "progress_hooks": [progress_hook],
         "postprocessor_hooks": [postprocessor_hook],
     }

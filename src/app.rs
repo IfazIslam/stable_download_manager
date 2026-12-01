@@ -3047,7 +3047,7 @@ impl DownloadManagerApp {
         }
         let now = Instant::now();
         self.popup_topmost_until.retain(|_, until| now < *until);
-        for id in to_stop {
+        for &id in &to_stop {
             let stopped_title = self
                 .store
                 .user_data
@@ -3063,7 +3063,7 @@ impl DownloadManagerApp {
                 self.store.mark_dirty();
             }
         }
-        for id in to_resume {
+        for &id in &to_resume {
             let resumed_title = self
                 .store
                 .user_data
@@ -3083,6 +3083,12 @@ impl DownloadManagerApp {
                 if let Some(item) = self.store.user_data.downloads.iter().find(|d| d.id == id) {
                     sh.items.insert(id, item.clone());
                 }
+            }
+        }
+        if !to_stop.is_empty() || !to_resume.is_empty() || self.download_manager.has_active() {
+            for &dl_id in &self.open_download_windows {
+                let vp_id = egui::ViewportId::from_hash_of(("dl_popup_win", dl_id));
+                ctx.request_repaint_of(vp_id);
             }
         }
         if let Some((dir, fname)) = to_open_folder {
@@ -3746,6 +3752,7 @@ fn render_deferred_popup(
                             if let Some(ref mc) = sh.main_ctx {
                                 mc.request_repaint();
                             }
+                            vp_ctx.request_repaint_after(Duration::from_millis(30));
                         }
                     } else if item.status == DownloadStatus::Completed {
                         if DownloadManagerApp::fixed_inline_button(
@@ -3774,6 +3781,7 @@ fn render_deferred_popup(
                         if let Some(ref mc) = sh.main_ctx {
                             mc.request_repaint();
                         }
+                        vp_ctx.request_repaint_after(Duration::from_millis(30));
                     }
                 });
             });
