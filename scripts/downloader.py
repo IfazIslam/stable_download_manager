@@ -478,6 +478,8 @@ def main() -> int:
         "noprogress": True,
         "logger": QuietLogger(),
         "http_headers": {"User-Agent": USER_AGENT},
+        "source_address": "0.0.0.0",
+        "socket_timeout": 10,
         "concurrent_fragment_downloads": max(1, min(args.segments, 32)),
         "http_chunk_size": 512 * 1024,
         "buffersize": 64 * 1024,

@@ -281,11 +281,18 @@ impl DownloadManager {
 
     /// Returns (status_changed, completed_names).
     pub fn poll(&mut self, items: &mut [DownloadItem]) -> (bool, Vec<String>) {
+        self.poll_iter(items.iter_mut())
+    }
+
+    pub fn poll_iter<'a, I>(&mut self, items: I) -> (bool, Vec<String>)
+    where
+        I: IntoIterator<Item = &'a mut DownloadItem>,
+    {
         let mut status_changed = false;
         let mut completed_names = Vec::new();
         let mut finished_ids = Vec::new();
 
-        for item in items.iter_mut() {
+        for item in items {
             let Some(worker) = self.workers.get(&item.id) else {
                 continue;
             };

@@ -80,7 +80,7 @@ enum HelpModal {
 
 pub struct DownloadManagerApp {
     store: LocalStore,
-    download_manager: DownloadManager,
+    download_manager: Arc<Mutex<DownloadManager>>,
     settings_state: SettingsState,
     browser_state: BrowserViewState,
     bridge_rx: Receiver<CapturedDownload>,
@@ -130,9 +130,21 @@ impl DownloadManagerApp {
         let really_exit = Arc::new(AtomicBool::new(false));
         let tray = TrayHandle::start(ctx.clone(), Arc::clone(&really_exit));
         let bridge_rx = start_local_bridge(bridge_port, Some(ctx));
+        let download_manager = Arc::new(Mutex::new(DownloadManager::default()));
+        let (bg_tx, bg_rx) = mpsc::channel::<PopupCmd>();
+        let popup_shared = Arc::new(Mutex::new(PopupSharedState {
+            bg_tx: Some(bg_tx),
+            segments: store.settings.segments_per_download,
+            ..Default::default()
+        }));
+        spawn_download_bg_thread(
+            Arc::clone(&download_manager),
+            Arc::clone(&popup_shared),
+            bg_rx,
+        );
         Self {
             store,
-            download_manager: DownloadManager::default(),
+            download_manager,
             settings_state: SettingsState::default(),
             browser_state: BrowserViewState::default(),
             bridge_rx,
@@ -159,7 +171,7 @@ impl DownloadManagerApp {
             open_download_windows: Vec::new(),
             popup_topmost_until: HashMap::new(),
             rounded_popups: HashSet::new(),
-            popup_shared: Arc::new(Mutex::new(PopupSharedState::default())),
+            popup_shared,
             main_topmost_until: None,
             properties_modal_id: None,
             delete_confirm_id: None,
@@ -174,6 +186,26 @@ impl DownloadManagerApp {
             tray,
             really_exit,
         }
+    }
+
+    fn dm_has_active(&self) -> bool {
+        self.download_manager.lock().unwrap().has_active()
+    }
+
+    fn dm_active_count(&self) -> usize {
+        self.download_manager.lock().unwrap().active_count()
+    }
+
+    fn dm_start(&self, item: &mut DownloadItem, segments: u32) {
+        self.download_manager.lock().unwrap().start(item, segments);
+    }
+
+    fn dm_stop(&self, item: &mut DownloadItem) {
+        self.download_manager.lock().unwrap().stop(item);
+    }
+
+    fn dm_stop_all(&self, items: &mut [DownloadItem]) {
+        self.download_manager.lock().unwrap().stop_all(items);
     }
 
     fn minimize_to_tray(&mut self, ctx: &egui::Context) {
@@ -438,7 +470,7 @@ impl DownloadManagerApp {
 
         if !queue_only {
             let segments = self.store.settings.segments_per_download;
-            self.download_manager.start(&mut item, segments);
+            self.dm_start(&mut item, segments);
             if !self.open_download_windows.contains(&id) {
                 self.open_download_windows.push(id);
             }
@@ -471,7 +503,7 @@ impl DownloadManagerApp {
         }
         let max_conc = self.store.settings.max_concurrent_downloads.max(1) as usize;
         let segments = self.store.settings.segments_per_download;
-        while self.download_manager.active_count() < max_conc {
+        while self.dm_active_count() < max_conc {
             let next_idx = self
                 .store
                 .user_data
@@ -484,7 +516,7 @@ impl DownloadManagerApp {
             };
             let item = &mut self.store.user_data.downloads[idx];
             let id = item.id;
-            self.download_manager.start(item, segments);
+            self.download_manager.lock().unwrap().start(item, segments);
             if !self.open_download_windows.contains(&id) {
                 self.open_download_windows.push(id);
             }
@@ -1114,6 +1146,8 @@ impl DownloadManagerApp {
                                     "Stop All" => {
                                         self.queue_running = false;
                                         self.download_manager
+                                            .lock()
+                                            .unwrap()
                                             .stop_all(&mut self.store.user_data.downloads);
                                         self.store.record_action("[CMD] Stop All");
                                         self.store.mark_dirty();
@@ -1602,9 +1636,9 @@ impl DownloadManagerApp {
                     .find(|d| d.id == sel_id)
                 {
                     if item.status == DownloadStatus::Downloading {
-                        self.download_manager.stop(item);
+                        self.download_manager.lock().unwrap().stop(item);
                     } else if item.status != DownloadStatus::Completed {
-                        self.download_manager.start(item, segments);
+                        self.download_manager.lock().unwrap().start(item, segments);
                     }
                     self.store.mark_dirty();
                 }
@@ -2112,7 +2146,7 @@ impl DownloadManagerApp {
     fn remove_download_entry(&mut self, id: u64, delete_file: bool) {
         if let Some(pos) = self.store.user_data.downloads.iter().position(|d| d.id == id) {
             let mut item = self.store.user_data.downloads.remove(pos);
-            self.download_manager.stop(&mut item);
+            self.dm_stop(&mut item);
             self.open_download_windows.retain(|&w| w != id);
             if self.selected_download_id == Some(id) {
                 self.selected_download_id = None;
@@ -2164,7 +2198,7 @@ impl DownloadManagerApp {
                                                 | DownloadStatus::Error
                                                 | DownloadStatus::Queued
                                         ) {
-                                            self.download_manager.start(item, segments);
+                                            self.download_manager.lock().unwrap().start(item, segments);
                                             Some(item.title.clone())
                                         } else {
                                             None
@@ -2184,7 +2218,7 @@ impl DownloadManagerApp {
                                     .iter_mut()
                                     .find(|d| d.id == sel_id)
                                     .map(|item| {
-                                        self.download_manager.stop(item);
+                                        self.download_manager.lock().unwrap().stop(item);
                                         item.title.clone()
                                     });
                                 if let Some(title) = stopped_title {
@@ -2231,8 +2265,7 @@ impl DownloadManagerApp {
                         }
                         ToolbarAction::StopAll => {
                             self.queue_running = false;
-                            self.download_manager
-                                .stop_all(&mut self.store.user_data.downloads);
+                            self.download_manager.lock().unwrap().stop_all(&mut self.store.user_data.downloads);
                             self.store.record_action("[CMD] Stop All");
                             self.store.mark_dirty();
                         }
@@ -2888,7 +2921,7 @@ impl DownloadManagerApp {
                                             .iter_mut()
                                             .find(|d| d.id == id)
                                             .map(|item| {
-                                                self.download_manager.stop(item);
+                                                self.download_manager.lock().unwrap().stop(item);
                                                 item.title.clone()
                                             });
                                         if let Some(title) = stopped_title {
@@ -2904,13 +2937,13 @@ impl DownloadManagerApp {
                                             .iter_mut()
                                             .find(|d| d.id == id)
                                             .map(|item| {
-                                                self.download_manager.start(item, segments);
-                                                if !self.open_download_windows.contains(&id) {
-                                                    self.open_download_windows.push(id);
-                                                }
+                                                self.download_manager.lock().unwrap().start(item, segments);
                                                 item.title.clone()
                                             });
                                         if let Some(title) = resumed_title {
+                                            if !self.open_download_windows.contains(&id) {
+                                                self.open_download_windows.push(id);
+                                            }
                                             self.store.record_action(format!("[RESUME] {title}"));
                                         }
                                     }
@@ -3029,7 +3062,7 @@ impl DownloadManagerApp {
                 .with_maximize_button(false)
                 .with_position(if is_mini { mini_pos } else { init_pos })
                 .with_decorations(false)
-                .with_transparent(true);
+                .with_transparent(false);
             if is_topmost {
                 builder = builder.with_window_level(egui::WindowLevel::AlwaysOnTop);
             }
@@ -3055,7 +3088,7 @@ impl DownloadManagerApp {
                 .iter_mut()
                 .find(|d| d.id == id)
                 .map(|item| {
-                    self.download_manager.stop(item);
+                    self.download_manager.lock().unwrap().stop(item);
                     item.title.clone()
                 });
             if let Some(title) = stopped_title {
@@ -3071,7 +3104,7 @@ impl DownloadManagerApp {
                 .iter_mut()
                 .find(|d| d.id == id)
                 .map(|item| {
-                    self.download_manager.start(item, segments);
+                    self.download_manager.lock().unwrap().start(item, segments);
                     item.title.clone()
                 });
             if let Some(title) = resumed_title {
@@ -3085,7 +3118,7 @@ impl DownloadManagerApp {
                 }
             }
         }
-        if !to_stop.is_empty() || !to_resume.is_empty() || self.download_manager.has_active() {
+        if !to_stop.is_empty() || !to_resume.is_empty() || self.dm_has_active() {
             for &dl_id in &self.open_download_windows {
                 let vp_id = egui::ViewportId::from_hash_of(("dl_popup_win", dl_id));
                 ctx.request_repaint_of(vp_id);
@@ -3107,7 +3140,11 @@ enum PopupCmd {
 
 struct PopupSharedState {
     main_ctx: Option<egui::Context>,
+    vp_ctxs: HashMap<u64, egui::Context>,
+    bg_tx: Option<mpsc::Sender<PopupCmd>>,
+    segments: u32,
     items: HashMap<u64, DownloadItem>,
+    pending_completed: Vec<String>,
     palette: ThemePalette,
     topmost_until: HashMap<u64, Instant>,
     mini_mode: HashSet<u64>,
@@ -3126,7 +3163,11 @@ impl Default for PopupSharedState {
     fn default() -> Self {
         Self {
             main_ctx: None,
+            vp_ctxs: HashMap::new(),
+            bg_tx: None,
+            segments: 8,
             items: HashMap::new(),
+            pending_completed: Vec::new(),
             palette: ThemePalette::for_mode(crate::theme::ThemeMode::Dark),
             topmost_until: HashMap::new(),
             mini_mode: HashSet::new(),
@@ -3141,6 +3182,81 @@ impl Default for PopupSharedState {
             cmds: Vec::new(),
         }
     }
+}
+
+fn spawn_download_bg_thread(
+    dm: Arc<Mutex<DownloadManager>>,
+    shared: Arc<Mutex<PopupSharedState>>,
+    bg_rx: mpsc::Receiver<PopupCmd>,
+) {
+    thread::spawn(move || loop {
+        match bg_rx.recv_timeout(Duration::from_millis(25)) {
+            Ok(cmd) => {
+                let mut cmds = vec![cmd];
+                while let Ok(more) = bg_rx.try_recv() {
+                    cmds.push(more);
+                }
+                let mut sh = shared.lock().unwrap();
+                let segs = sh.segments.max(1);
+                let mut dm_guard = dm.lock().unwrap();
+                for c in cmds {
+                    match c {
+                        PopupCmd::Stop(id) => {
+                            if let Some(item) = sh.items.get_mut(&id) {
+                                dm_guard.stop(item);
+                            }
+                            if let Some(vp) = sh.vp_ctxs.get(&id) {
+                                vp.request_repaint();
+                            }
+                        }
+                        PopupCmd::Resume(id) => {
+                            if let Some(item) = sh.items.get_mut(&id) {
+                                dm_guard.start(item, segs);
+                            }
+                            if let Some(vp) = sh.vp_ctxs.get(&id) {
+                                vp.request_repaint();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(ref mc) = sh.main_ctx {
+                    mc.request_repaint();
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+
+        let has_active = {
+            let mut dm_guard = dm.lock().unwrap();
+            if !dm_guard.has_active() {
+                false
+            } else {
+                let mut sh = shared.lock().unwrap();
+                let (_changed, completed) = dm_guard.poll_iter(sh.items.values_mut());
+                for item in sh.items.values_mut() {
+                    if item.status == DownloadStatus::Downloading {
+                        let raw = item.raw_progress_fraction();
+                        if raw > item.smooth_progress {
+                            item.smooth_progress = raw;
+                        }
+                    }
+                }
+                if !completed.is_empty() {
+                    sh.pending_completed.extend(completed);
+                }
+                for vp in sh.vp_ctxs.values() {
+                    vp.request_repaint();
+                }
+                if let Some(ref mc) = sh.main_ctx {
+                    mc.request_repaint();
+                }
+                true
+            }
+        };
+        let _ = has_active;
+    });
 }
 
 fn draw_material_checkbox(
@@ -3219,6 +3335,10 @@ fn render_deferred_popup(
     mini_pos: Pos2,
     shared: &Arc<Mutex<PopupSharedState>>,
 ) {
+    {
+        let mut sh = shared.lock().unwrap();
+        sh.vp_ctxs.insert(dl_id, vp_ctx.clone());
+    }
     let (
         item_opt,
         p,
@@ -3278,7 +3398,7 @@ fn render_deferred_popup(
 
     #[cfg(windows)]
     if !already_rounded {
-        apply_win11_rounded_corners();
+        apply_win11_rounded_corners_for_title("Download Progress");
         if vp_ctx.input(|i| i.viewport().focused) == Some(true) {
             shared.lock().unwrap().rounded.insert(dl_id);
         }
@@ -3750,11 +3870,15 @@ fn render_deferred_popup(
                         .clicked()
                         {
                             let mut sh = shared.lock().unwrap();
-                            sh.cmds.push(PopupCmd::Stop(dl_id));
+                            if let Some(ref tx) = sh.bg_tx {
+                                let _ = tx.send(PopupCmd::Stop(dl_id));
+                            } else {
+                                sh.cmds.push(PopupCmd::Stop(dl_id));
+                            }
                             if let Some(ref mc) = sh.main_ctx {
                                 mc.request_repaint();
                             }
-                            vp_ctx.request_repaint_after(Duration::from_millis(30));
+                            vp_ctx.request_repaint_after(Duration::from_millis(16));
                         }
                     } else if item.status == DownloadStatus::Completed {
                         if DownloadManagerApp::fixed_inline_button(
@@ -3779,11 +3903,15 @@ fn render_deferred_popup(
                         .clicked()
                     {
                         let mut sh = shared.lock().unwrap();
-                        sh.cmds.push(PopupCmd::Resume(dl_id));
+                        if let Some(ref tx) = sh.bg_tx {
+                            let _ = tx.send(PopupCmd::Resume(dl_id));
+                        } else {
+                            sh.cmds.push(PopupCmd::Resume(dl_id));
+                        }
                         if let Some(ref mc) = sh.main_ctx {
                             mc.request_repaint();
                         }
-                        vp_ctx.request_repaint_after(Duration::from_millis(30));
+                        vp_ctx.request_repaint_after(Duration::from_millis(16));
                     }
                 });
             });
@@ -3791,9 +3919,10 @@ fn render_deferred_popup(
 }
 
 #[cfg(windows)]
-fn apply_win11_rounded_corners() {
+fn apply_win11_rounded_corners_for_title(title: &str) {
     #[link(name = "user32")]
     unsafe extern "system" {
+        fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> isize;
         fn GetActiveWindow() -> isize;
     }
     #[link(name = "dwmapi")]
@@ -3802,8 +3931,12 @@ fn apply_win11_rounded_corners() {
     }
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
     const DWMWCP_ROUND: u32 = 2;
+    let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
-        let hwnd = GetActiveWindow();
+        let mut hwnd = FindWindowW(std::ptr::null(), wide.as_ptr());
+        if hwnd == 0 {
+            hwnd = GetActiveWindow();
+        }
         if hwnd != 0 {
             let pref = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(
@@ -3846,13 +3979,18 @@ impl eframe::App for DownloadManagerApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.tray.destroy();
-        self.download_manager
-            .stop_all(&mut self.store.user_data.downloads);
+        let mut dls = std::mem::take(&mut self.store.user_data.downloads);
+        self.dm_stop_all(&mut dls);
+        self.store.user_data.downloads = dls;
         self.store.flush_now();
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.download_manager.set_repaint_ctx(ctx.clone());
+        {
+            let mut dm = self.download_manager.lock().unwrap();
+            dm.set_repaint_ctx(ctx.clone());
+            dm.rate_limit_bps = self.store.settings.speed_limit_bytes_per_sec();
+        }
         self.tray.capture_main_hwnd_if_unset();
         self.sync_tray_theme();
 
@@ -3904,10 +4042,28 @@ impl eframe::App for DownloadManagerApp {
             self.open_captured_download(cap, ctx);
         }
 
-        self.download_manager.rate_limit_bps = self.store.settings.speed_limit_bytes_per_sec();
-        let (dl_changed, completed_names) = self
+        // Sync background-polled popup items back into store.user_data.downloads
+        let mut completed_names = Vec::new();
+        let mut dl_changed = false;
+        if let Ok(mut sh) = self.popup_shared.lock() {
+            sh.segments = self.store.settings.segments_per_download;
+            for (id, snap) in &sh.items {
+                if let Some(dst) = self.store.user_data.downloads.iter_mut().find(|d| d.id == *id) {
+                    if dst.status != snap.status || dst.filename != snap.filename {
+                        dl_changed = true;
+                    }
+                    *dst = snap.clone();
+                }
+            }
+            completed_names.append(&mut sh.pending_completed);
+        }
+        let (poll_changed, poll_completed) = self
             .download_manager
+            .lock()
+            .unwrap()
             .poll(&mut self.store.user_data.downloads);
+        dl_changed |= poll_changed;
+        completed_names.extend(poll_completed);
         if dl_changed {
             self.store.mark_dirty();
         }
@@ -3945,7 +4101,7 @@ impl eframe::App for DownloadManagerApp {
         }
         if any_completed
             && self.store.settings.shutdown_on_finish
-            && !self.download_manager.has_active()
+            && !self.dm_has_active()
         {
             self.store
                 .record_action("[SYSTEM] Auto-shutdown triggered after downloads finished");
@@ -3970,13 +4126,13 @@ impl eframe::App for DownloadManagerApp {
 
         if ctx.input(|i| i.viewport().minimized) == Some(true) {
             self.render_download_popups(ctx);
-            if self.download_manager.has_active() {
+            if self.dm_has_active() {
                 ctx.request_repaint_after(Duration::from_millis(120));
             }
             return;
         }
 
-        if self.download_manager.has_active()
+        if self.dm_has_active()
             || self.store.sync_state == SyncState::Pending
             || self.store.sync_state == SyncState::Saving
             || self.analyze_rx.is_some()
@@ -4075,8 +4231,7 @@ impl eframe::App for DownloadManagerApp {
                         }
                         SettingsAction::ClearDownloadList => {
                             self.queue_running = false;
-                            self.download_manager
-                                .stop_all(&mut self.store.user_data.downloads);
+                            self.download_manager.lock().unwrap().stop_all(&mut self.store.user_data.downloads);
                             self.store.user_data.downloads.clear();
                             self.open_download_windows.clear();
                             self.selected_download_id = None;
