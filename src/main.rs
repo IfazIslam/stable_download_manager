@@ -17,6 +17,9 @@ use crate::config::LocalStore;
 use crate::theme::apply_theme;
 
 fn main() -> eframe::Result {
+    if crate::tray::try_activate_existing_instance() {
+        return Ok(());
+    }
     let store = LocalStore::load();
     let initial_theme = store.settings.theme_mode;
 

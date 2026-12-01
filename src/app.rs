@@ -1222,9 +1222,16 @@ impl DownloadManagerApp {
                 Ok(Ok(info)) => {
                     let current = env!("CARGO_PKG_VERSION");
                     let latest_clean = info.latest_version.trim_start_matches('v');
-                    if !latest_clean.is_empty() && latest_clean != current {
+                    if latest_clean.is_empty() {
                         self.update_status = Some((
-                            format!("New version available: {} (current v{current})", info.latest_version),
+                            "Could not detect latest version. Please try again.".to_owned(),
+                            true,
+                        ));
+                    } else if latest_clean != current {
+                        self.update_status = Some((
+                            format!(
+                                "New version available: v{latest_clean} (current v{current})"
+                            ),
                             false,
                         ));
                     } else {
@@ -1388,8 +1395,10 @@ impl DownloadManagerApp {
                     ui.separator();
                     ui.label(
                         egui::RichText::new(format!(
-                            "Current Version: v{}",
-                            env!("CARGO_PKG_VERSION")
+                            "Current Version: v{}  •  System: {} ({})",
+                            env!("CARGO_PKG_VERSION"),
+                            std::env::consts::OS,
+                            std::env::consts::ARCH,
                         ))
                         .font(FontId::proportional(12.5))
                         .color(p.text_primary),

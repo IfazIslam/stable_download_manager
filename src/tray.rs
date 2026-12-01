@@ -110,6 +110,8 @@ const WM_USER: u32 = 0x0400;
 #[cfg(windows)]
 const WM_TRAYICON: u32 = WM_USER + 100;
 #[cfg(windows)]
+const WM_SHOW_EXISTING_INSTANCE: u32 = WM_USER + 101;
+#[cfg(windows)]
 const WM_DESTROY: u32 = 0x0002;
 #[cfg(windows)]
 const WM_CLOSE: u32 = 0x0010;
@@ -244,6 +246,12 @@ struct NotifyIconDataW {
 #[cfg(windows)]
 #[link(name = "user32")]
 unsafe extern "system" {
+    fn FindWindowExW(
+        h_wnd_parent: isize,
+        h_wnd_child_after: isize,
+        lpsz_class: *const u16,
+        lpsz_window: *const u16,
+    ) -> isize;
     fn RegisterClassExW(lpwcx: *const WndClassExW) -> u16;
     fn CreateWindowExW(
         dw_ex_style: u32,
@@ -346,6 +354,38 @@ unsafe extern "system" {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetModuleHandleW(lp_module_name: *const u16) -> isize;
+    fn CreateMutexW(
+        lp_mutex_attributes: *const std::ffi::c_void,
+        b_initial_owner: i32,
+        lp_name: *const u16,
+    ) -> isize;
+    fn GetLastError() -> u32;
+}
+
+/// Ensures only one instance of Stable Download Manager runs at a time.
+/// If an existing instance is already running (including minimized to tray),
+/// signals it to restore & focus its window and returns `true`.
+pub fn try_activate_existing_instance() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        const ERROR_ALREADY_EXISTS: u32 = 183;
+        const HWND_MESSAGE: isize = -3;
+        let mutex_name = to_wide("Local\\StableDownloadManagerSingleInstanceMutex");
+        let handle = CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr());
+        if handle != 0 && GetLastError() == ERROR_ALREADY_EXISTS {
+            let cls = to_wide("StableDownloadManagerTrayClass");
+            let existing = FindWindowExW(HWND_MESSAGE, 0, cls.as_ptr(), std::ptr::null());
+            if existing != 0 {
+                PostMessageW(existing, WM_SHOW_EXISTING_INSTANCE, 0, 0);
+            }
+            return true;
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 #[cfg(windows)]
@@ -457,6 +497,14 @@ unsafe extern "system" fn tray_wnd_proc(
                 }
                 _ => {}
             }
+        }
+        return 0;
+    } else if msg == WM_SHOW_EXISTING_INSTANCE {
+        let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut TrayContext;
+        if !ptr.is_null() {
+            let tc = unsafe { &mut *ptr };
+            let _ = tc.tx.send(TrayEvent::ShowMain);
+            restore_main(tc);
         }
         return 0;
     } else if msg == WM_CLOSE {
