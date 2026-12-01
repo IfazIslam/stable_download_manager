@@ -342,19 +342,25 @@ pub fn check_github_update_async(repo: String) -> Receiver<Result<UpdateInfo, St
             let _ = tx.send(Err("Enter a valid GitHub repo (e.g. owner/stable_download_manager)".to_owned()));
             return;
         }
-        let api_url = format!("https://api.github.com/repos/{cleaned}/releases/latest");
+        let latest_url = format!("https://github.com/{cleaned}/releases/latest");
         let ps = format!(
             "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
-             $r = Invoke-RestMethod -Uri '{api_url}' -Headers @{{'User-Agent'='StableDownloadManager'}} -TimeoutSec 12; \
-             $assets = @($r.assets); \
-             $zip = $assets | Where-Object {{ $_.name -like '*.zip' }} | Select-Object -First 1; \
-             if (-not $zip) {{ $zip = $assets | Where-Object {{ $_.name -like '*.exe' -and $_.name -notlike '*setup*' }} | Select-Object -First 1 }}; \
+             $req = [System.Net.HttpWebRequest]::Create('{latest_url}'); \
+             $req.Method = 'HEAD'; \
+             $req.AllowAutoRedirect = $false; \
+             $req.UserAgent = 'StableDownloadManager'; \
+             $req.Timeout = 12000; \
+             try {{ $resp = $req.GetResponse() }} catch [System.Net.WebException] {{ $resp = $_.Exception.Response }}; \
+             $loc = if ($resp) {{ $resp.Headers['Location'] }} else {{ '' }}; \
+             if ($resp) {{ $resp.Close() }}; \
+             $tag = if ($loc -match '/releases/tag/([^/?#]+)') {{ $matches[1] }} else {{ '' }}; \
+             $dl = if ($tag) {{ 'https://github.com/{cleaned}/releases/download/' + $tag + '/StableDownloadManager-win64.zip' }} else {{ $null }}; \
              [PSCustomObject]@{{ \
-               tag = [string]$r.tag_name; \
+               tag = $tag; \
                notes = ''; \
-               html_url = [string]$r.html_url; \
-               dl_url = if ($zip) {{ [string]$zip.browser_download_url }} else {{ $null }}; \
-               asset_name = if ($zip) {{ [string]$zip.name }} else {{ $null }} \
+               html_url = if ($tag) {{ 'https://github.com/{cleaned}/releases/tag/' + $tag }} else {{ '' }}; \
+               dl_url = $dl; \
+               asset_name = if ($tag) {{ 'StableDownloadManager-win64.zip' }} else {{ $null }} \
              }} | ConvertTo-Json -Compress"
         );
         let mut cmd = Command::new("powershell");

@@ -28,10 +28,17 @@ pub enum AccentPreset {
     Teal,
     Emerald,
     Amber,
+    Violet,
 }
 
 impl AccentPreset {
-    pub const ALL: [Self; 4] = [Self::Blue, Self::Teal, Self::Emerald, Self::Amber];
+    pub const ALL: [Self; 5] = [
+        Self::Blue,
+        Self::Teal,
+        Self::Emerald,
+        Self::Amber,
+        Self::Violet,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -39,6 +46,7 @@ impl AccentPreset {
             Self::Teal => "Teal",
             Self::Emerald => "Emerald",
             Self::Amber => "Amber",
+            Self::Violet => "Violet",
         }
     }
 }
@@ -129,6 +137,10 @@ impl ThemePalette {
             AccentPreset::Amber => (
                 Color32::from_rgb(242, 188, 72),
                 Color32::from_rgb(196, 128, 12),
+            ),
+            AccentPreset::Violet => (
+                Color32::from_rgb(174, 134, 248),
+                Color32::from_rgb(112, 62, 206),
             ),
         };
         let acc = match mode {
