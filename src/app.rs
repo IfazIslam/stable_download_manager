@@ -3062,7 +3062,7 @@ impl DownloadManagerApp {
                 .with_maximize_button(false)
                 .with_position(if is_mini { mini_pos } else { init_pos })
                 .with_decorations(false)
-                .with_transparent(false);
+                .with_transparent(true);
             if is_topmost {
                 builder = builder.with_window_level(egui::WindowLevel::AlwaysOnTop);
             }
@@ -3221,6 +3221,7 @@ fn spawn_download_bg_thread(
                     }
                 }
                 if let Some(ref mc) = sh.main_ctx {
+                    mc.request_repaint_of(egui::ViewportId::ROOT);
                     mc.request_repaint();
                 }
             }
@@ -3250,6 +3251,7 @@ fn spawn_download_bg_thread(
                     vp.request_repaint();
                 }
                 if let Some(ref mc) = sh.main_ctx {
+                    mc.request_repaint_of(egui::ViewportId::ROOT);
                     mc.request_repaint();
                 }
                 true
@@ -3481,6 +3483,9 @@ fn render_deferred_popup(
     let is_dragging_vp = vp_ctx.input(|i| i.pointer.primary_down());
     if item.status == DownloadStatus::Downloading && !is_dragging_vp {
         vp_ctx.request_repaint_after(Duration::from_millis(8));
+        if let Some(mc) = shared.lock().unwrap().main_ctx.clone() {
+            mc.request_repaint_of(egui::ViewportId::ROOT);
+        }
     }
 
     egui::TopBottomPanel::top(format!("popup_title_{dl_id}"))
@@ -3618,13 +3623,22 @@ fn render_deferred_popup(
         DownloadStatus::Error => p.status_err,
     };
 
-    // Absolute bottom edge progress bar line
+    // Absolute bottom edge progress bar line (inset inside 14px rounded corners)
     if !is_opt_tab {
         egui::TopBottomPanel::bottom(format!("popup_prog_bottom_{dl_id}"))
-            .exact_height(6.0)
-            .frame(Frame::NONE.fill(p.bg_window))
+            .exact_height(8.0)
+            .frame(
+                Frame::NONE
+                    .fill(p.bg_window)
+                    .corner_radius(CornerRadius {
+                        nw: 0,
+                        ne: 0,
+                        sw: WINDOW_CORNER_RADIUS,
+                        se: WINDOW_CORNER_RADIUS,
+                    }),
+            )
             .show(vp_ctx, |ui| {
-                let r = ui.max_rect().shrink2(Vec2::new(10.0, 1.0));
+                let r = ui.max_rect().shrink2(Vec2::new(14.0, 2.0));
                 draw_animated_progress_bar(
                     ui,
                     r,
@@ -3636,16 +3650,22 @@ fn render_deferred_popup(
             });
     }
 
+    let central_corners = if is_opt_tab {
+        CornerRadius {
+            nw: 0,
+            ne: 0,
+            sw: WINDOW_CORNER_RADIUS,
+            se: WINDOW_CORNER_RADIUS,
+        }
+    } else {
+        CornerRadius::ZERO
+    };
+
     egui::CentralPanel::default()
         .frame(
             Frame::NONE
                 .fill(p.bg_window)
-                .corner_radius(CornerRadius {
-                    nw: 0,
-                    ne: 0,
-                    sw: WINDOW_CORNER_RADIUS,
-                    se: WINDOW_CORNER_RADIUS,
-                })
+                .corner_radius(central_corners)
                 .inner_margin(Margin::same(10)),
         )
         .show(vp_ctx, |ui| {

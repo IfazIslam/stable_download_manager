@@ -1,6 +1,6 @@
 [package]
 name = "stable_download_manager"
-version = "0.2.11-beta"
+version = "0.2.12-beta"
 edition = "2024"
 default-run = "stable_download_manager"
 build = "build.rs"
