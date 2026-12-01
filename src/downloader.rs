@@ -247,8 +247,19 @@ impl DownloadManager {
 
     pub fn stop(&mut self, item: &mut DownloadItem) {
         if let Some(mut worker) = self.workers.remove(&item.id) {
-            let _ = worker.child.kill();
-            let _ = worker.child.wait();
+            let pid = worker.child.id();
+            thread::spawn(move || {
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    let _ = Command::new("taskkill")
+                        .args(["/PID", &pid.to_string(), "/T", "/F"])
+                        .creation_flags(0x0800_0000)
+                        .output();
+                }
+                let _ = worker.child.kill();
+                let _ = worker.child.wait();
+            });
         }
         item.flush_active_elapsed();
         if item.status == DownloadStatus::Downloading {

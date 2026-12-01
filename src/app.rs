@@ -2957,6 +2957,7 @@ impl DownloadManagerApp {
 
         // 1. Drain commands from deferred popup threads & sync state
         if let Ok(mut sh) = self.popup_shared.lock() {
+            sh.main_ctx = Some(ctx.clone());
             for cmd in sh.cmds.drain(..) {
                 match cmd {
                     PopupCmd::Close(id) => to_close.push(id),
@@ -3037,7 +3038,6 @@ impl DownloadManagerApp {
             ctx.show_viewport_deferred(vp_id, builder, move |vp_ctx, _class| {
                 render_deferred_popup(vp_ctx, dl_id, mini_pos, &shared_cl);
             });
-            ctx.request_repaint_of(vp_id);
         }
 
         for id in to_close {
@@ -3093,6 +3093,7 @@ enum PopupCmd {
 }
 
 struct PopupSharedState {
+    main_ctx: Option<egui::Context>,
     items: HashMap<u64, DownloadItem>,
     palette: ThemePalette,
     topmost_until: HashMap<u64, Instant>,
@@ -3111,6 +3112,7 @@ struct PopupSharedState {
 impl Default for PopupSharedState {
     fn default() -> Self {
         Self {
+            main_ctx: None,
             items: HashMap::new(),
             palette: ThemePalette::for_mode(crate::theme::ThemeMode::Dark),
             topmost_until: HashMap::new(),
@@ -3248,15 +3250,16 @@ fn render_deferred_popup(
     };
 
     if vp_ctx.input(|i| i.viewport().close_requested()) {
-        shared.lock().unwrap().cmds.push(PopupCmd::Close(dl_id));
+        vp_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        let mut sh = shared.lock().unwrap();
+        sh.cmds.push(PopupCmd::Close(dl_id));
+        if let Some(ref mc) = sh.main_ctx {
+            mc.request_repaint();
+        }
     }
     if is_topmost {
         vp_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
             egui::WindowLevel::AlwaysOnTop,
-        ));
-    } else {
-        vp_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
-            egui::WindowLevel::Normal,
         ));
     }
 
@@ -3366,7 +3369,12 @@ fn render_deferred_popup(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 7.0;
                     if DownloadManagerApp::macos_traffic_button(ui, true).clicked() {
-                        shared.lock().unwrap().cmds.push(PopupCmd::Close(dl_id));
+                        vp_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                        let mut sh = shared.lock().unwrap();
+                        sh.cmds.push(PopupCmd::Close(dl_id));
+                        if let Some(ref mc) = sh.main_ctx {
+                            mc.request_repaint();
+                        }
                     }
                     if DownloadManagerApp::macos_traffic_button(ui, false).clicked() {
                         vp_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
@@ -3453,11 +3461,11 @@ fn render_deferred_popup(
             }
         });
 
-    let raw_frac = item.raw_progress_fraction();
+    let target_frac = item.progress_fraction();
     let frac = vp_ctx.animate_value_with_time(
         egui::Id::new(("dl_vp_prog", dl_id)),
-        raw_frac,
-        0.12,
+        target_frac,
+        0.14,
     );
     let bar_col = match item.status {
         DownloadStatus::Downloading => p.accent_primary,
@@ -3679,10 +3687,19 @@ fn render_deferred_popup(
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    let speed_time = format!(
-                                        "{}  •  {}",
-                                        format_speed(item.speed_bps),
+                                    let time_str = if item.status == DownloadStatus::Downloading
+                                        && item.total_bytes > item.downloaded_bytes
+                                        && item.speed_bps > 512.0
+                                    {
+                                        let rem = (item.total_bytes - item.downloaded_bytes) as f64
+                                            / item.speed_bps;
+                                        format!("{} left", format_duration(rem))
+                                    } else {
                                         format_duration(item.current_elapsed_secs())
+                                    };
+                                    let speed_time = format!(
+                                        "{}  •  {time_str}",
+                                        format_speed(item.speed_bps),
                                     );
                                     ui.label(
                                         egui::RichText::new(speed_time)
@@ -3699,7 +3716,12 @@ fn render_deferred_popup(
                 if DownloadManagerApp::fixed_inline_button(ui, "Hide Window", 104.0, false, &p)
                     .clicked()
                 {
-                    shared.lock().unwrap().cmds.push(PopupCmd::Close(dl_id));
+                    vp_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                    let mut sh = shared.lock().unwrap();
+                    sh.cmds.push(PopupCmd::Close(dl_id));
+                    if let Some(ref mc) = sh.main_ctx {
+                        mc.request_repaint();
+                    }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if item.status == DownloadStatus::Downloading {
@@ -3712,7 +3734,11 @@ fn render_deferred_popup(
                         )
                         .clicked()
                         {
-                            shared.lock().unwrap().cmds.push(PopupCmd::Stop(dl_id));
+                            let mut sh = shared.lock().unwrap();
+                            sh.cmds.push(PopupCmd::Stop(dl_id));
+                            if let Some(ref mc) = sh.main_ctx {
+                                mc.request_repaint();
+                            }
                         }
                     } else if item.status == DownloadStatus::Completed {
                         if DownloadManagerApp::fixed_inline_button(
@@ -3724,15 +3750,23 @@ fn render_deferred_popup(
                         )
                         .clicked()
                         {
-                            shared.lock().unwrap().cmds.push(PopupCmd::OpenFolder(
+                            let mut sh = shared.lock().unwrap();
+                            sh.cmds.push(PopupCmd::OpenFolder(
                                 item.output_dir.clone(),
                                 item.filename.clone(),
                             ));
+                            if let Some(ref mc) = sh.main_ctx {
+                                mc.request_repaint();
+                            }
                         }
                     } else if DownloadManagerApp::fixed_inline_button(ui, "Resume", 92.0, true, &p)
                         .clicked()
                     {
-                        shared.lock().unwrap().cmds.push(PopupCmd::Resume(dl_id));
+                        let mut sh = shared.lock().unwrap();
+                        sh.cmds.push(PopupCmd::Resume(dl_id));
+                        if let Some(ref mc) = sh.main_ctx {
+                            mc.request_repaint();
+                        }
                     }
                 });
             });
