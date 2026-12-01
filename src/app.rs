@@ -3190,7 +3190,7 @@ fn spawn_download_bg_thread(
     bg_rx: mpsc::Receiver<PopupCmd>,
 ) {
     thread::spawn(move || loop {
-        match bg_rx.recv_timeout(Duration::from_millis(25)) {
+        match bg_rx.recv_timeout(Duration::from_millis(50)) {
             Ok(cmd) => {
                 let mut cmds = vec![cmd];
                 while let Ok(more) = bg_rx.try_recv() {
@@ -3222,7 +3222,6 @@ fn spawn_download_bg_thread(
                 }
                 if let Some(ref mc) = sh.main_ctx {
                     mc.request_repaint_of(egui::ViewportId::ROOT);
-                    mc.request_repaint();
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -3252,7 +3251,6 @@ fn spawn_download_bg_thread(
                 }
                 if let Some(ref mc) = sh.main_ctx {
                     mc.request_repaint_of(egui::ViewportId::ROOT);
-                    mc.request_repaint();
                 }
                 true
             }
@@ -3401,9 +3399,7 @@ fn render_deferred_popup(
     #[cfg(windows)]
     if !already_rounded {
         apply_win11_rounded_corners_for_title("Download Progress");
-        if vp_ctx.input(|i| i.viewport().focused) == Some(true) {
-            shared.lock().unwrap().rounded.insert(dl_id);
-        }
+        shared.lock().unwrap().rounded.insert(dl_id);
     }
 
     if is_mini {
@@ -3481,11 +3477,10 @@ fn render_deferred_popup(
     }
 
     let is_dragging_vp = vp_ctx.input(|i| i.pointer.primary_down());
+    let vp_focused = vp_ctx.input(|i| i.viewport().focused) == Some(true);
     if item.status == DownloadStatus::Downloading && !is_dragging_vp {
-        vp_ctx.request_repaint_after(Duration::from_millis(8));
-        if let Some(mc) = shared.lock().unwrap().main_ctx.clone() {
-            mc.request_repaint_of(egui::ViewportId::ROOT);
-        }
+        let interval = if vp_focused { 16 } else { 40 };
+        vp_ctx.request_repaint_after(Duration::from_millis(interval));
     }
 
     egui::TopBottomPanel::top(format!("popup_title_{dl_id}"))
@@ -4161,7 +4156,8 @@ impl eframe::App for DownloadManagerApp {
             || self.main_topmost_until.is_some()
             || !self.popup_topmost_until.is_empty()
         {
-            ctx.request_repaint_after(Duration::from_millis(8));
+            let main_focused = ctx.input(|i| i.viewport().focused) == Some(true);
+            ctx.request_repaint_after(Duration::from_millis(if main_focused { 16 } else { 50 }));
         }
 
         self.handle_keyboard_shortcuts(ctx);
