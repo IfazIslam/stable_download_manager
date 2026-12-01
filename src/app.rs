@@ -13,7 +13,7 @@ use eframe::egui::{
 
 use crate::bridge::{
     apply_github_update_async, check_github_update_async, start_local_bridge, CapturedDownload,
-    UpdateInfo,
+    UpdateApplyEvent, UpdateInfo,
 };
 use crate::browser_view::{render_browser_extensions_page, BrowserViewAction, BrowserViewState};
 use crate::config::{LocalStore, SyncState};
@@ -113,7 +113,8 @@ pub struct DownloadManagerApp {
     delete_confirm_id: Option<u64>,
     help_modal: Option<HelpModal>,
     update_check_rx: Option<Receiver<Result<UpdateInfo, String>>>,
-    update_apply_rx: Option<Receiver<Result<String, String>>>,
+    update_apply_rx: Option<Receiver<UpdateApplyEvent>>,
+    update_apply_progress: Option<(String, f32)>,
     update_info: Option<UpdateInfo>,
     update_status: Option<(String, bool)>,
     logo_texture: Option<egui::TextureHandle>,
@@ -165,6 +166,7 @@ impl DownloadManagerApp {
             help_modal: None,
             update_check_rx: None,
             update_apply_rx: None,
+            update_apply_progress: None,
             update_info: None,
             update_status: None,
             logo_texture: None,
@@ -1248,26 +1250,41 @@ impl DownloadManagerApp {
             }
         }
         if let Some(rx) = &self.update_apply_rx {
-            match rx.try_recv() {
-                Ok(Ok(msg)) => {
-                    let restarting = msg.contains("Restarting");
-                    self.update_status = Some((msg, false));
-                    self.update_apply_rx = None;
-                    if restarting {
-                        self.store.flush_now();
-                        self.really_exit.store(true, Ordering::SeqCst);
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            let mut finished = false;
+            loop {
+                match rx.try_recv() {
+                    Ok(UpdateApplyEvent::Progress { stage, fraction }) => {
+                        self.update_apply_progress = Some((stage, fraction));
                     }
+                    Ok(UpdateApplyEvent::Done(Ok(msg))) => {
+                        let restarting = msg.contains("Restarting");
+                        self.update_status = Some((msg, false));
+                        self.update_apply_progress = None;
+                        finished = true;
+                        if restarting {
+                            self.store.flush_now();
+                            self.really_exit.store(true, Ordering::SeqCst);
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        break;
+                    }
+                    Ok(UpdateApplyEvent::Done(Err(err))) => {
+                        self.update_status = Some((err, true));
+                        self.update_apply_progress = None;
+                        finished = true;
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        self.update_apply_progress = None;
+                        finished = true;
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
                 }
-                Ok(Err(err)) => {
-                    self.update_status = Some((err, true));
-                    self.update_apply_rx = None;
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.update_apply_rx = None;
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
+            }
+            if finished {
+                self.update_apply_rx = None;
             }
         }
     }
@@ -1401,11 +1418,35 @@ impl DownloadManagerApp {
                                 .color(p.status_warn),
                         );
                     } else if self.update_apply_rx.is_some() {
-                        ui.label(
-                            egui::RichText::new("Downloading and applying update...")
-                                .font(FontId::proportional(12.0))
-                                .color(p.status_warn),
+                        let (stage, frac) = self
+                            .update_apply_progress
+                            .clone()
+                            .unwrap_or_else(|| ("Downloading update...".to_owned(), 0.05));
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(&stage)
+                                    .font(FontId::proportional(12.0))
+                                    .color(p.accent_primary),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{:.0}%",
+                                            (frac * 100.0).clamp(0.0, 100.0)
+                                        ))
+                                        .font(FontId::proportional(11.5))
+                                        .color(p.text_muted),
+                                    );
+                                },
+                            );
+                        });
+                        let (bar_r, _) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 5.0),
+                            Sense::hover(),
                         );
+                        draw_animated_progress_bar(ui, bar_r, frac, true, p.accent_primary, &p);
                     } else if let Some((msg, is_err)) = &self.update_status {
                         ui.label(
                             egui::RichText::new(msg)
@@ -2982,7 +3023,7 @@ impl DownloadManagerApp {
             let vp_id = egui::ViewportId::from_hash_of(("dl_popup_win", dl_id));
             let mut builder = egui::ViewportBuilder::default()
                 .with_title("Download Progress")
-                .with_inner_size(if is_mini { [292.0, 44.0] } else { [540.0, 204.0] })
+                .with_inner_size(if is_mini { [292.0, 44.0] } else { [540.0, 178.0] })
                 .with_resizable(false)
                 .with_maximize_button(false)
                 .with_position(if is_mini { mini_pos } else { init_pos })
@@ -3287,7 +3328,7 @@ fn render_deferred_popup(
                 {
                     shared.lock().unwrap().mini_mode.remove(&dl_id);
                     vp_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(
-                        540.0, 204.0,
+                        540.0, 178.0,
                     )));
                     vp_ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(init_pos));
                 }
@@ -3412,6 +3453,52 @@ fn render_deferred_popup(
             }
         });
 
+    let raw_frac = item.raw_progress_fraction();
+    let frac = vp_ctx.animate_value_with_time(
+        egui::Id::new(("dl_vp_prog", dl_id)),
+        raw_frac,
+        0.12,
+    );
+    let bar_col = match item.status {
+        DownloadStatus::Downloading => p.accent_primary,
+        DownloadStatus::Paused | DownloadStatus::Queued => p.status_warn,
+        DownloadStatus::Completed => p.status_ok,
+        DownloadStatus::Error => p.status_err,
+    };
+
+    // Absolute bottom edge progress bar line
+    if !is_opt_tab {
+        egui::TopBottomPanel::bottom(format!("popup_prog_bottom_{dl_id}"))
+            .exact_height(5.0)
+            .frame(Frame::NONE)
+            .show(vp_ctx, |ui| {
+                let r = ui.max_rect();
+                ui.painter().rect_filled(r, CornerRadius::ZERO, p.progress_track);
+                let fill_w = (r.width() * frac.clamp(0.0, 1.0)).max(0.0);
+                if fill_w > 0.5 {
+                    let fill_r = Rect::from_min_max(r.min, Pos2::new(r.left() + fill_w, r.max.y));
+                    ui.painter().rect_filled(fill_r, CornerRadius::ZERO, bar_col);
+                    if item.status == DownloadStatus::Downloading && !is_dragging_vp {
+                        let t = ui.input(|i| i.time) as f32;
+                        let sweep = (t * 1.15) % 1.4 - 0.2;
+                        let sh_w = (r.width() * 0.18).max(28.0);
+                        let sh_l = (r.left() + r.width() * sweep).max(fill_r.left());
+                        let sh_r = (sh_l + sh_w).min(fill_r.right());
+                        if sh_r > sh_l {
+                            ui.painter().rect_filled(
+                                Rect::from_min_max(
+                                    Pos2::new(sh_l, r.top()),
+                                    Pos2::new(sh_r, r.bottom()),
+                                ),
+                                CornerRadius::ZERO,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 72),
+                            );
+                        }
+                    }
+                }
+            });
+    }
+
     egui::CentralPanel::default()
         .frame(Frame::NONE.inner_margin(Margin::same(10)))
         .show(vp_ctx, |ui| {
@@ -3488,9 +3575,9 @@ fn render_deferred_popup(
                     } else {
                         ui.horizontal(|ui| {
                             let (icon_rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                                ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
                             ui.painter()
-                                .rect_filled(icon_rect, CornerRadius::same(8), p.accent_soft);
+                                .rect_filled(icon_rect, CornerRadius::same(9), p.accent_soft);
                             draw_category_icon(
                                 ui.painter(),
                                 icon_rect.center(),
@@ -3530,23 +3617,37 @@ fn render_deferred_popup(
                                     );
                                 }
 
+                                // Minimal link pill right under filename
+                                let min_url = item
+                                    .url
+                                    .trim_start_matches("https://")
+                                    .trim_start_matches("http://")
+                                    .trim_start_matches("www.");
+                                let short_url = if min_url.len() > 54 {
+                                    format!("{}...", &min_url[..51])
+                                } else {
+                                    min_url.to_owned()
+                                };
                                 let url_bg = if p.mode == crate::theme::ThemeMode::Dark {
                                     Color32::from_rgb(10, 11, 15)
                                 } else {
                                     Color32::from_rgb(228, 234, 244)
                                 };
+                                let url_font = FontId::proportional(10.5);
+                                let url_galley = ui.painter().layout_no_wrap(
+                                    short_url,
+                                    url_font,
+                                    p.text_muted,
+                                );
+                                let pill_w =
+                                    (url_galley.size().x + 14.0).min(ui.available_width());
                                 let (url_box, _) = ui.allocate_exact_size(
-                                    Vec2::new(ui.available_width(), 20.0),
+                                    Vec2::new(pill_w, 18.0),
                                     Sense::hover(),
                                 );
                                 ui.painter()
                                     .rect_filled(url_box, CornerRadius::same(7), url_bg);
-                                let url_inner = url_box.shrink2(Vec2::new(7.0, 2.0));
-                                let url_galley = ui.painter().layout_no_wrap(
-                                    item.url.clone(),
-                                    FontId::proportional(10.5),
-                                    p.text_muted,
-                                );
+                                let url_inner = url_box.shrink2(Vec2::new(7.0, 1.0));
                                 ui.painter().with_clip_rect(url_inner).galley(
                                     Pos2::new(
                                         url_inner.left(),
@@ -3558,24 +3659,7 @@ fn render_deferred_popup(
                             });
                         });
 
-                        let frac = item.progress_fraction();
-                        let (bar_rect, _) = ui
-                            .allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::hover());
-                        let bar_col = match item.status {
-                            DownloadStatus::Downloading => p.accent_primary,
-                            DownloadStatus::Paused | DownloadStatus::Queued => p.status_warn,
-                            DownloadStatus::Completed => p.status_ok,
-                            DownloadStatus::Error => p.status_err,
-                        };
-                        draw_animated_progress_bar(
-                            ui,
-                            bar_rect,
-                            frac,
-                            item.status == DownloadStatus::Downloading && !is_dragging_vp,
-                            bar_col,
-                            &p,
-                        );
-
+                        // Center stats row: left = downloaded / total (%), right = speed • elapsed
                         let pct = (frac * 100.0).clamp(0.0, 100.0);
                         let size_line = if item.total_bytes > 0 {
                             format!(
@@ -3589,29 +3673,21 @@ fn render_deferred_popup(
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new(size_line)
-                                    .font(FontId::proportional(11.5))
+                                    .font(FontId::proportional(12.0))
                                     .color(p.text_primary),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    let (spd_rect, _) =
-                                        ui.allocate_exact_size(Vec2::new(82.0, 16.0), Sense::hover());
-                                    ui.painter().text(
-                                        Pos2::new(spd_rect.right(), spd_rect.center().y),
-                                        Align2::RIGHT_CENTER,
+                                    let speed_time = format!(
+                                        "{}  •  {}",
                                         format_speed(item.speed_bps),
-                                        FontId::proportional(11.5),
-                                        p.accent_primary,
+                                        format_duration(item.current_elapsed_secs())
                                     );
-                                    let (dur_rect, _) =
-                                        ui.allocate_exact_size(Vec2::new(66.0, 16.0), Sense::hover());
-                                    ui.painter().text(
-                                        Pos2::new(dur_rect.right(), dur_rect.center().y),
-                                        Align2::RIGHT_CENTER,
-                                        format_duration(item.current_elapsed_secs()),
-                                        FontId::proportional(11.5),
-                                        p.text_muted,
+                                    ui.label(
+                                        egui::RichText::new(speed_time)
+                                            .font(FontId::proportional(11.5))
+                                            .color(p.accent_primary),
                                     );
                                 },
                             );
@@ -3725,6 +3801,7 @@ impl eframe::App for DownloadManagerApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.download_manager.set_repaint_ctx(ctx.clone());
         self.tray.capture_main_hwnd_if_unset();
         self.sync_tray_theme();
 

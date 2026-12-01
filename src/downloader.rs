@@ -149,9 +149,16 @@ struct ActiveWorker {
 pub struct DownloadManager {
     workers: HashMap<u64, ActiveWorker>,
     pub rate_limit_bps: u64,
+    repaint_ctx: Option<eframe::egui::Context>,
 }
 
 impl DownloadManager {
+    pub fn set_repaint_ctx(&mut self, ctx: eframe::egui::Context) {
+        if self.repaint_ctx.is_none() {
+            self.repaint_ctx = Some(ctx);
+        }
+    }
+
     pub fn active_count(&self) -> usize {
         self.workers.len()
     }
@@ -201,6 +208,7 @@ impl DownloadManager {
             Ok(mut child) => {
                 let (tx, rx) = mpsc::channel::<InternalEvent>();
                 if let Some(stdout) = child.stdout.take() {
+                    let repaint = self.repaint_ctx.clone();
                     thread::spawn(move || {
                         let reader = BufReader::new(stdout);
                         for line in reader.lines().map_while(Result::ok) {
@@ -212,9 +220,15 @@ impl DownloadManager {
                                 if tx.send(InternalEvent::Worker(ev)).is_err() {
                                     break;
                                 }
+                                if let Some(ref c) = repaint {
+                                    c.request_repaint();
+                                }
                             }
                         }
                         let _ = tx.send(InternalEvent::Exited);
+                        if let Some(ref c) = repaint {
+                            c.request_repaint();
+                        }
                     });
                 }
 

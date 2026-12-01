@@ -491,27 +491,6 @@ def main() -> int:
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(args.url, download=False)
-            if isinstance(info, dict):
-                state["title"] = custom_stem or info.get("title") or args.url
-                req_formats = info.get("requested_formats") or []
-                if req_formats:
-                    total_est = sum(
-                        int(f.get("filesize") or f.get("filesize_approx") or 0)
-                        for f in req_formats
-                    )
-                else:
-                    total_est = int(info.get("filesize") or info.get("filesize_approx") or 0)
-                if total_est > 0:
-                    state["last_total"] = total_est
-                    state["max_total"] = total_est
-                emit(
-                    {
-                        "type": "info",
-                        "title": state["title"],
-                        "total_bytes": total_est,
-                    }
-                )
             ydl.download([args.url])
 
         final_fp = state["final_filepath"]

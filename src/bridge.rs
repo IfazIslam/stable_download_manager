@@ -402,17 +402,28 @@ pub fn check_github_update_async(repo: String) -> Receiver<Result<UpdateInfo, St
     rx
 }
 
+#[derive(Clone, Debug)]
+pub enum UpdateApplyEvent {
+    Progress { stage: String, fraction: f32 },
+    Done(Result<String, String>),
+}
+
 pub fn apply_github_update_async(
     dl_url: String,
     asset_name: String,
     temp_dir: String,
-) -> Receiver<Result<String, String>> {
+) -> Receiver<UpdateApplyEvent> {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let exe_path = match std::env::current_exe() {
             Ok(p) => p,
             Err(e) => {
-                let _ = tx.send(Err(format!("Cannot locate executable: {e}")));
+                let _ = tx.send(UpdateApplyEvent::Done(Err(format!(
+                    "Cannot locate executable: {e}"
+                ))));
                 return;
             }
         };
@@ -420,69 +431,139 @@ pub fn apply_github_update_async(
         let _ = std::fs::create_dir_all(&stage_dir);
         let target_file = stage_dir.join(&asset_name);
 
+        let _ = tx.send(UpdateApplyEvent::Progress {
+            stage: "Connecting to release server...".to_owned(),
+            fraction: 0.05,
+        });
+
         let target_esc = target_file.to_string_lossy().replace('\'', "''");
         let url_esc = dl_url.replace('\'', "''");
         let ps = format!(
             "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
-             Invoke-WebRequest -Uri '{url_esc}' -OutFile '{target_esc}' -Headers @{{'User-Agent'='StableDownloadManager'}} -TimeoutSec 120 -UseBasicParsing"
+             $req = [System.Net.HttpWebRequest]::Create('{url_esc}'); \
+             $req.UserAgent = 'StableDownloadManager'; \
+             $req.AllowAutoRedirect = $true; \
+             $req.Timeout = 120000; \
+             $resp = $req.GetResponse(); \
+             $total = $resp.ContentLength; \
+             $in = $resp.GetResponseStream(); \
+             $out = [System.IO.File]::Create('{target_esc}'); \
+             $buf = New-Object byte[] 65536; \
+             $readTotal = 0L; \
+             $lastPct = -1; \
+             while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {{ \
+               $out.Write($buf, 0, $n); \
+               $readTotal += $n; \
+               if ($total -gt 0) {{ \
+                 $pct = [int](($readTotal * 100) / $total); \
+                 if ($pct -ne $lastPct) {{ Write-Output \"PCT:$pct\"; $lastPct = $pct }} \
+               }} \
+             }}; \
+             $out.Close(); $in.Close(); $resp.Close()"
         );
         let mut cmd = Command::new("powershell");
-        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps]);
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000);
         }
-        match cmd.output() {
+
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = tx.send(UpdateApplyEvent::Done(Err(format!("Update failed: {e}"))));
+                return;
+            }
+        };
+
+        if let Some(stdout) = child.stdout.take() {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Some(p_str) = line.trim().strip_prefix("PCT:") {
+                    if let Ok(pct) = p_str.parse::<f32>() {
+                        let _ = tx.send(UpdateApplyEvent::Progress {
+                            stage: format!("Downloading update... {pct:.0}%"),
+                            fraction: (pct / 100.0).clamp(0.0, 0.90),
+                        });
+                    }
+                }
+            }
+        }
+
+        match child.wait_with_output() {
             Ok(out) if out.status.success() => {
+                let _ = tx.send(UpdateApplyEvent::Progress {
+                    stage: "Installing update...".to_owned(),
+                    fraction: 0.95,
+                });
                 #[cfg(windows)]
                 {
-                    let exe_str = exe_path.to_string_lossy().to_string();
-                    let file_str = target_file.to_string_lossy().to_string();
-                    let bat_path = stage_dir.join("update.bat");
+                    let exe_str = exe_path.to_string_lossy().replace('\'', "''");
+                    let file_str = target_file.to_string_lossy().replace('\'', "''");
+                    let ps1_path = stage_dir.join("update.ps1");
                     let script = if asset_name.to_ascii_lowercase().ends_with(".zip") {
                         let extract_dir = stage_dir.join("extracted");
-                        let ext_str = extract_dir.to_string_lossy().to_string();
+                        let ext_str = extract_dir.to_string_lossy().replace('\'', "''");
                         let exe_dir = exe_path
                             .parent()
-                            .map(|p| p.to_string_lossy().to_string())
+                            .map(|p| p.to_string_lossy().replace('\'', "''"))
                             .unwrap_or_default();
                         format!(
-                            "@echo off\r\n\
-                             timeout /t 2 /nobreak >nul\r\n\
-                             powershell -NoProfile -Command \"Expand-Archive -Path '{file_str}' -DestinationPath '{ext_str}' -Force\"\r\n\
-                             for /r \"{ext_str}\" %%f in (stable_download_manager.exe) do copy /y \"%%f\" \"{exe_str}\" >nul\r\n\
-                             if exist \"{ext_str}\\scripts\" xcopy /e /y /i \"{ext_str}\\scripts\" \"{exe_dir}\\scripts\" >nul\r\n\
-                             if exist \"{ext_str}\\extensions\" xcopy /e /y /i \"{ext_str}\\extensions\" \"{exe_dir}\\extensions\" >nul\r\n\
-                             start \"\" \"{exe_str}\"\r\n"
+                            "Start-Sleep -Seconds 1\r\n\
+                             Expand-Archive -Path '{file_str}' -DestinationPath '{ext_str}' -Force\r\n\
+                             $bin = Get-ChildItem -Path '{ext_str}' -Filter 'stable_download_manager.exe' -Recurse | Select-Object -First 1\r\n\
+                             if ($bin) {{ for ($i=0; $i -lt 15; $i++) {{ try {{ Copy-Item $bin.FullName '{exe_str}' -Force; break }} catch {{ Start-Sleep -Milliseconds 300 }} }} }}\r\n\
+                             if (Test-Path '{ext_str}\\scripts') {{ Copy-Item '{ext_str}\\scripts\\*' '{exe_dir}\\scripts' -Recurse -Force -ErrorAction SilentlyContinue }}\r\n\
+                             if (Test-Path '{ext_str}\\extensions') {{ Copy-Item '{ext_str}\\extensions\\*' '{exe_dir}\\extensions' -Recurse -Force -ErrorAction SilentlyContinue }}\r\n\
+                             Start-Process '{exe_str}'\r\n"
                         )
                     } else {
                         format!(
-                            "@echo off\r\n\
-                             timeout /t 2 /nobreak >nul\r\n\
-                             copy /y \"{file_str}\" \"{exe_str}\" >nul\r\n\
-                             start \"\" \"{exe_str}\"\r\n"
+                            "Start-Sleep -Seconds 1\r\n\
+                             for ($i=0; $i -lt 15; $i++) {{ try {{ Copy-Item '{file_str}' '{exe_str}' -Force; break }} catch {{ Start-Sleep -Milliseconds 300 }} }}\r\n\
+                             Start-Process '{exe_str}'\r\n"
                         )
                     };
-                    if std::fs::write(&bat_path, script).is_ok() {
-                        let _ = Command::new("cmd")
-                            .args(["/c", "start", "/min", "", &bat_path.to_string_lossy()])
+                    if std::fs::write(&ps1_path, script).is_ok() {
+                        use std::os::windows::process::CommandExt;
+                        let _ = Command::new("powershell")
+                            .args([
+                                "-NoProfile",
+                                "-WindowStyle",
+                                "Hidden",
+                                "-ExecutionPolicy",
+                                "Bypass",
+                                "-File",
+                                &ps1_path.to_string_lossy(),
+                            ])
+                            .creation_flags(0x0800_0000)
                             .spawn();
-                        let _ = tx.send(Ok("Update downloaded! Restarting app...".to_owned()));
+                        let _ = tx.send(UpdateApplyEvent::Progress {
+                            stage: "Restarting...".to_owned(),
+                            fraction: 1.0,
+                        });
+                        let _ = tx.send(UpdateApplyEvent::Done(Ok(
+                            "Update downloaded! Restarting app...".to_owned(),
+                        )));
                         return;
                     }
                 }
-                let _ = tx.send(Ok(format!(
+                let _ = tx.send(UpdateApplyEvent::Done(Ok(format!(
                     "Downloaded update to {}",
                     target_file.to_string_lossy()
-                )));
+                ))));
             }
             Ok(out) => {
                 let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-                let _ = tx.send(Err(format!("Update download failed: {err}")));
+                let _ = tx.send(UpdateApplyEvent::Done(Err(format!(
+                    "Update download failed: {err}"
+                ))));
             }
             Err(e) => {
-                let _ = tx.send(Err(format!("Update failed: {e}")));
+                let _ = tx.send(UpdateApplyEvent::Done(Err(format!("Update failed: {e}"))));
             }
         }
     });
