@@ -495,11 +495,15 @@ impl DownloadManagerApp {
         p: &ThemePalette,
     ) -> egui::Response {
         let mut inner_resp = None;
+        let input_bg = if p.mode == crate::theme::ThemeMode::Dark {
+            Color32::from_rgb(10, 11, 15)
+        } else {
+            Color32::from_rgb(228, 234, 244)
+        };
         Frame::NONE
-            .fill(p.bg_surface)
-            .stroke(Stroke::new(1.0_f32, p.border_subtle))
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::symmetric(12, 9))
+            .fill(input_bg)
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.set_width((width - 24.0).max(100.0));
                 let r = ui.add(
@@ -2395,25 +2399,37 @@ impl DownloadManagerApp {
                             let mut action_to_run: Option<(u64, &str)> = None;
 
                             if filtered.is_empty() {
-                                ui.vertical_centered(|ui| {
-                                    ui.add_space(56.0);
-                                    let msg = if !query_lower.is_empty() {
-                                        "No downloads match your search."
-                                    } else {
-                                        "No downloads in this category yet."
-                                    };
-                                    ui.label(
-                                        egui::RichText::new(msg)
-                                            .font(FontId::proportional(13.5))
-                                            .color(p.text_muted),
-                                    );
-                                    ui.add_space(10.0);
-                                    if Self::small_inline_button(ui, "+ New Download", true, &p)
-                                        .clicked()
-                                    {
-                                        self.open_new_download_modal();
-                                    }
-                                });
+                                let avail = ui.available_size();
+                                ui.allocate_ui_with_layout(
+                                    avail,
+                                    egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                                    |ui| {
+                                        ui.vertical_centered(|ui| {
+                                            ui.add_space(((avail.y - 68.0) * 0.5).max(16.0));
+                                            let msg = if !query_lower.is_empty() {
+                                                "No downloads match your search."
+                                            } else {
+                                                "No downloads in this category yet."
+                                            };
+                                            ui.label(
+                                                egui::RichText::new(msg)
+                                                    .font(FontId::proportional(13.5))
+                                                    .color(p.text_muted),
+                                            );
+                                            ui.add_space(10.0);
+                                            if Self::small_inline_button(
+                                                ui,
+                                                "+ New Download",
+                                                true,
+                                                &p,
+                                            )
+                                            .clicked()
+                                            {
+                                                self.open_new_download_modal();
+                                            }
+                                        });
+                                    },
+                                );
                             } else {
                                 // Column header row aligned with the list items below
                                 ui.allocate_ui_with_layout(
@@ -2980,7 +2996,7 @@ impl DownloadManagerApp {
                             );
                         });
 
-                        let (status_hdr, status_col) = match item.status {
+                        let (status_hdr, _status_col) = match item.status {
                             DownloadStatus::Completed => ("Download Finished", p.status_ok),
                             DownloadStatus::Downloading => ("Downloading", p.accent_primary),
                             DownloadStatus::Paused => ("Paused", p.status_warn),
@@ -2993,24 +3009,6 @@ impl DownloadManagerApp {
                             status_hdr,
                             FontId::proportional(12.5),
                             p.text_primary,
-                        );
-
-                        let pct_badge = format!(
-                            "{:.0}%",
-                            (item.progress_fraction() * 100.0).clamp(0.0, 100.0)
-                        );
-                        let badge_rect = Rect::from_center_size(
-                            Pos2::new(logo_rect.right() + 140.0, rect.center().y),
-                            Vec2::new(42.0, 18.0),
-                        );
-                        ui.painter()
-                            .rect_filled(badge_rect, CornerRadius::same(9), p.accent_soft);
-                        ui.painter().text(
-                            badge_rect.center(),
-                            Align2::CENTER_CENTER,
-                            pct_badge,
-                            FontId::proportional(11.0),
-                            status_col,
                         );
 
                         let drag_rect = Rect::from_min_max(

@@ -15,8 +15,8 @@ pub enum ThemeMode {
 impl ThemeMode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dark => "Dark (Gray & Mild Blue)",
-            Self::Light => "Light (Off-White & Soft Blue)",
+            Self::Dark => "Dark",
+            Self::Light => "White",
         }
     }
 }
@@ -32,7 +32,6 @@ pub enum AccentPreset {
 }
 
 impl AccentPreset {
-    #[allow(dead_code)]
     pub const ALL: [Self; 5] = [
         Self::Blue,
         Self::Teal,
@@ -41,7 +40,6 @@ impl AccentPreset {
         Self::Violet,
     ];
 
-    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Self::Blue => "Blue",
@@ -80,20 +78,49 @@ impl ThemePalette {
         Self::for_mode_and_accent(mode, AccentPreset::Blue)
     }
 
-    pub fn for_mode_and_accent(mode: ThemeMode, _accent: AccentPreset) -> Self {
+    pub fn for_mode_and_accent(mode: ThemeMode, accent: AccentPreset) -> Self {
+        let (acc_dark, acc_light) = match accent {
+            AccentPreset::Blue => (
+                Color32::from_rgb(168, 199, 250),
+                Color32::from_rgb(11, 87, 208),
+            ),
+            AccentPreset::Teal => (
+                Color32::from_rgb(128, 218, 228),
+                Color32::from_rgb(0, 104, 116),
+            ),
+            AccentPreset::Emerald => (
+                Color32::from_rgb(129, 224, 168),
+                Color32::from_rgb(20, 108, 46),
+            ),
+            AccentPreset::Amber => (
+                Color32::from_rgb(248, 200, 100),
+                Color32::from_rgb(176, 96, 0),
+            ),
+            AccentPreset::Violet => (
+                Color32::from_rgb(208, 188, 255),
+                Color32::from_rgb(103, 80, 164),
+            ),
+        };
+        let acc = match mode {
+            ThemeMode::Dark => acc_dark,
+            ThemeMode::Light => acc_light,
+        };
+        let active_dark = lerp_color(Color32::from_rgb(28, 34, 48), acc, 0.28);
+        let active_light = lerp_color(Color32::from_rgb(226, 232, 244), acc, 0.22);
+
         match mode {
             ThemeMode::Dark => Self {
                 mode,
-                bg_window: Color32::from_rgb(13, 14, 18),   // Deep Google Obsidian
-                bg_surface: Color32::from_rgb(24, 26, 32),  // Material Surface Container
-                bg_elevated: Color32::from_rgb(32, 35, 43), // Material Surface Container High
-                bg_toolbar: Color32::from_rgb(30, 33, 41),  // Material Tonal Pill Fill
-                bg_hover: Color32::from_rgb(44, 49, 60),    // Material State Layer Hover
-                bg_active: Color32::from_rgb(0, 74, 119),   // Material 3 Primary Container (Dark)
+                bg_window: Color32::from_rgb(13, 14, 18),
+                bg_surface: Color32::from_rgb(24, 26, 32),
+                bg_elevated: Color32::from_rgb(32, 35, 43),
+                bg_toolbar: Color32::from_rgb(30, 33, 41),
+                bg_hover: Color32::from_rgb(44, 49, 60),
+                bg_active: active_dark,
                 border_subtle: Color32::TRANSPARENT,
-                border_highlight: Color32::from_rgba_unmultiplied(168, 199, 250, 96),
-                accent_primary: Color32::from_rgb(168, 199, 250), // Google Blue 200
-                accent_soft: Color32::from_rgba_unmultiplied(168, 199, 250, 34),
+                border_highlight: Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 96),
+                accent_primary: acc,
+                accent_soft: Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 34),
                 text_primary: Color32::from_rgb(227, 227, 227),
                 text_muted: Color32::from_rgb(154, 160, 166),
                 status_ok: Color32::from_rgb(129, 201, 149),
@@ -104,16 +131,16 @@ impl ThemePalette {
             },
             ThemeMode::Light => Self {
                 mode,
-                bg_window: Color32::from_rgb(240, 244, 249), // Google Workspace Canvas
-                bg_surface: Color32::from_rgb(255, 255, 255), // Elevated White Card
+                bg_window: Color32::from_rgb(240, 244, 249),
+                bg_surface: Color32::from_rgb(255, 255, 255),
                 bg_elevated: Color32::from_rgb(255, 255, 255),
-                bg_toolbar: Color32::from_rgb(233, 238, 246), // Material Surface Container High
+                bg_toolbar: Color32::from_rgb(233, 238, 246),
                 bg_hover: Color32::from_rgb(220, 228, 240),
-                bg_active: Color32::from_rgb(211, 227, 253), // Material 3 Primary Container (Light)
+                bg_active: active_light,
                 border_subtle: Color32::TRANSPARENT,
-                border_highlight: Color32::from_rgba_unmultiplied(11, 87, 208, 96),
-                accent_primary: Color32::from_rgb(11, 87, 208), // Google Blue 600
-                accent_soft: Color32::from_rgb(211, 227, 253),
+                border_highlight: Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 96),
+                accent_primary: acc,
+                accent_soft: Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 30),
                 text_primary: Color32::from_rgb(31, 31, 31),
                 text_muted: Color32::from_rgb(95, 99, 104),
                 status_ok: Color32::from_rgb(19, 115, 51),

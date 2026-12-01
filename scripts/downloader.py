@@ -236,7 +236,7 @@ def download_direct_file(url: str, out_dir: str, temp_dir: str, custom_filename:
 
     probe_name, probe_total = probe_direct_url(url)
     final_name = sanitize_filename(custom_filename) if custom_filename.strip() else probe_name
-    part_path = os.path.join(temp_dir, f"{final_name}.part")
+    part_path = os.path.join(out_dir, f"{final_name}.part")
     final_path = os.path.join(out_dir, final_name)
 
     existing = os.path.getsize(part_path) if os.path.exists(part_path) else 0
@@ -302,7 +302,7 @@ def download_direct_file(url: str, out_dir: str, temp_dir: str, custom_filename:
         final_name = f"{stem} ({idx}){ext}"
         final_path = os.path.join(out_dir, final_name)
 
-    shutil.move(part_path, final_path)
+    os.replace(part_path, final_path)
     cleanup_temp_dir(temp_dir, out_dir)
     final_size = os.path.getsize(final_path) if os.path.exists(final_path) else downloaded
 
@@ -451,7 +451,7 @@ def main() -> int:
 
     ydl_opts = {
         "format": fmt,
-        "paths": {"home": args.out_dir, "temp": temp_dir},
+        "paths": {"home": args.out_dir, "temp": args.out_dir},
         "outtmpl": outtmpl,
         "continuedl": True,
         "nopart": False,

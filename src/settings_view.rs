@@ -11,7 +11,7 @@ use eframe::egui::{
 use crate::config::{LocalStore, SyncState};
 use crate::icons::{draw_section_icon, draw_sync_icon};
 use crate::theme::{
-    anim_hover, anim_press, apply_theme, lerp_color, ThemeMode, ThemePalette,
+    anim_hover, anim_press, apply_theme, lerp_color, AccentPreset, ThemeMode, ThemePalette,
 };
 
 pub enum SettingsAction {
@@ -84,6 +84,63 @@ impl SettingsState {
             Err(mpsc::TryRecvError::Empty) => {}
         }
     }
+}
+
+fn preset_swatch_color(preset: AccentPreset, mode: ThemeMode) -> Color32 {
+    match (preset, mode) {
+        (AccentPreset::Blue, ThemeMode::Dark) => Color32::from_rgb(168, 199, 250),
+        (AccentPreset::Blue, ThemeMode::Light) => Color32::from_rgb(11, 87, 208),
+        (AccentPreset::Teal, ThemeMode::Dark) => Color32::from_rgb(128, 218, 228),
+        (AccentPreset::Teal, ThemeMode::Light) => Color32::from_rgb(0, 104, 116),
+        (AccentPreset::Emerald, ThemeMode::Dark) => Color32::from_rgb(129, 224, 168),
+        (AccentPreset::Emerald, ThemeMode::Light) => Color32::from_rgb(20, 108, 46),
+        (AccentPreset::Amber, ThemeMode::Dark) => Color32::from_rgb(248, 200, 100),
+        (AccentPreset::Amber, ThemeMode::Light) => Color32::from_rgb(176, 96, 0),
+        (AccentPreset::Violet, ThemeMode::Dark) => Color32::from_rgb(208, 188, 255),
+        (AccentPreset::Violet, ThemeMode::Light) => Color32::from_rgb(103, 80, 164),
+    }
+}
+
+fn accent_swatch_pill(
+    ui: &mut egui::Ui,
+    preset: AccentPreset,
+    selected: bool,
+    p: &ThemePalette,
+) -> egui::Response {
+    let swatch = preset_swatch_color(preset, p.mode);
+    let label = preset.label();
+    let font = FontId::proportional(11.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.text_primary);
+    let desired = Vec2::new(galley.size().x + 34.0, 28.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+
+    let hov = anim_hover(ui.ctx(), resp.id, resp.hovered());
+    let prs = anim_press(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
+    let r = rect.shrink(prs * 1.0);
+
+    let bg = if selected {
+        p.bg_active
+    } else {
+        lerp_color(p.bg_toolbar, p.bg_hover, hov)
+    };
+    ui.painter().rect_filled(r, CornerRadius::same(14), bg);
+
+    let dot_c = Pos2::new(r.left() + 13.0, r.center().y);
+    ui.painter().circle_filled(dot_c, 5.5, swatch);
+    if selected {
+        ui.painter()
+            .circle_stroke(dot_c, 7.2, Stroke::new(1.2_f32, swatch));
+    }
+    ui.painter().text(
+        Pos2::new(dot_c.x + 11.0, r.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        if selected { p.text_primary } else { p.text_muted },
+    );
+    resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 fn draw_back_arrow(painter: &egui::Painter, c: Pos2, color: Color32) {
@@ -596,6 +653,36 @@ pub fn render_settings_page(
                                 dirty = true;
                             }
                         }
+                    });
+
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(82.0, 28.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.label(
+                                    egui::RichText::new("Accent Color")
+                                        .font(FontId::proportional(11.5))
+                                        .color(p.text_muted),
+                                );
+                            },
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                            for preset in AccentPreset::ALL {
+                                let selected = store.settings.accent_preset == preset;
+                                if accent_swatch_pill(ui, preset, selected, p).clicked()
+                                    && !selected
+                                {
+                                    store.settings.accent_preset = preset;
+                                    store.record_action(format!(
+                                        "[THEME] Accent -> {}",
+                                        preset.label()
+                                    ));
+                                    dirty = true;
+                                }
+                            }
+                        });
                     });
 
                     if modern_toggle(
