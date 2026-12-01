@@ -98,7 +98,8 @@ fn section_frame(
                     let pulse = (ui.input(|i| i.time * 3.2).sin() * 0.5 + 0.5) as f32;
                     ui.painter()
                         .circle_filled(dot_r.center(), 3.2 + pulse * 1.4, p.status_ok);
-                    ui.ctx().request_repaint();
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(32));
                 }
                 ui.label(
                     egui::RichText::new(title)

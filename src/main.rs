@@ -8,6 +8,7 @@ mod downloader;
 mod icons;
 mod settings_view;
 mod theme;
+mod tray;
 
 use eframe::egui;
 

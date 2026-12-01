@@ -29,6 +29,7 @@ use crate::theme::{
     anim_expand, anim_hover, anim_press, draw_animated_progress_bar, lerp_color, ThemePalette,
     SIDEBAR_WIDTH, TITLE_BAR_HEIGHT, WINDOW_CORNER_RADIUS,
 };
+use crate::tray::{TrayEvent, TrayHandle};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TopMenu {
@@ -114,12 +115,17 @@ pub struct DownloadManagerApp {
     update_status: Option<(String, bool)>,
     logo_texture: Option<egui::TextureHandle>,
     notification_banner: Option<(String, String, Option<String>, Instant)>,
+    tray: TrayHandle,
+    tray_menu_pos: Option<Pos2>,
+    tray_menu_focused_once: bool,
+    really_exit: bool,
 }
 
 impl DownloadManagerApp {
     pub fn new(store: LocalStore, ctx: egui::Context) -> Self {
         let default_dir = store.settings.download_dir.clone();
         let bridge_port = store.settings.browser_extensions.local_bridge_port;
+        let tray = TrayHandle::start(ctx.clone());
         let bridge_rx = start_local_bridge(bridge_port, Some(ctx));
         Self {
             store,
@@ -160,7 +166,23 @@ impl DownloadManagerApp {
             update_status: None,
             logo_texture: None,
             notification_banner: None,
+            tray,
+            tray_menu_pos: None,
+            tray_menu_focused_once: false,
+            really_exit: false,
         }
+    }
+
+    fn minimize_to_tray(&mut self, ctx: &egui::Context) {
+        self.open_menu = None;
+        self.search_open = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+
+    fn restore_from_tray(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
     fn paint_app_logo(&self, painter: &egui::Painter, rect: Rect, p: &ThemePalette) {
@@ -962,7 +984,7 @@ impl DownloadManagerApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         if Self::macos_traffic_button(ui, true).clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            self.minimize_to_tray(ctx);
                         }
                         if Self::macos_traffic_button(ui, false).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
@@ -1086,7 +1108,10 @@ impl DownloadManagerApp {
                             if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                                 self.open_menu = None;
                                 match item {
-                                    "Exit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                                    "Exit" => {
+                                        self.really_exit = true;
+                                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                    }
                                     "New Download" => self.open_new_download_modal(),
                                     "Start Queue" => {
                                         self.queue_running = true;
@@ -2916,8 +2941,7 @@ impl DownloadManagerApp {
                     vp_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
                         egui::WindowLevel::AlwaysOnTop,
                     ));
-                    vp_ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                } else if self.popup_topmost_until.contains_key(&dl_id) {
+                } else if self.popup_topmost_until.remove(&dl_id).is_some() {
                     vp_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
                         egui::WindowLevel::Normal,
                     ));
@@ -3012,7 +3036,7 @@ impl DownloadManagerApp {
                             ui.id().with(("vp_drag", dl_id)),
                             Sense::click_and_drag(),
                         );
-                        if drag.drag_started_by(egui::PointerButton::Primary) {
+                        if drag.hovered() && vp_ctx.input(|i| i.pointer.primary_pressed()) {
                             vp_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                         }
                     });
@@ -3080,7 +3104,7 @@ impl DownloadManagerApp {
                                                 galley,
                                                 p.text_primary,
                                             );
-                                            vp_ctx.request_repaint();
+                                            vp_ctx.request_repaint_after(Duration::from_millis(16));
                                         } else {
                                             clip_painter.galley(
                                                 Pos2::new(
@@ -3298,18 +3322,242 @@ fn apply_win11_rounded_corners() {
     }
 }
 
+impl DownloadManagerApp {
+    fn render_tray_menu(&mut self, ctx: &egui::Context) {
+        let Some(anchor_pos) = self.tray_menu_pos else {
+            return;
+        };
+        let p = self.palette();
+        let width = 216.0_f32;
+        let height = 224.0_f32;
+        let menu_pos = Pos2::new(
+            (anchor_pos.x - width * 0.5).max(8.0),
+            (anchor_pos.y - height - 10.0).max(8.0),
+        );
+        let vp_id = egui::ViewportId::from_hash_of("sdm_tray_menu_vp");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("SDM Tray Menu")
+            .with_inner_size([width, height])
+            .with_position(menu_pos)
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_transparent(false);
+
+        let mut close_menu = false;
+        let mut trigger_action: Option<&'static str> = None;
+        let active_count = self
+            .store
+            .user_data
+            .downloads
+            .iter()
+            .filter(|d| d.status == DownloadStatus::Downloading)
+            .count();
+
+        ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, _class| {
+            if !self.tray_menu_focused_once {
+                vp_ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            if vp_ctx.input(|i| i.viewport().focused) == Some(true) {
+                self.tray_menu_focused_once = true;
+            } else if self.tray_menu_focused_once
+                && vp_ctx.input(|i| i.viewport().focused) == Some(false)
+            {
+                close_menu = true;
+            }
+            if vp_ctx.input(|i| i.key_pressed(egui::Key::Escape))
+                || vp_ctx.input(|i| i.viewport().close_requested())
+            {
+                close_menu = true;
+            }
+
+            #[cfg(windows)]
+            if !self.tray_menu_focused_once {
+                apply_win11_rounded_corners();
+            }
+
+            egui::CentralPanel::default()
+                .frame(
+                    Frame::NONE
+                        .fill(p.bg_elevated)
+                        .stroke(Stroke::new(1.0_f32, p.border_highlight))
+                        .inner_margin(Margin::same(8)),
+                )
+                .show(vp_ctx, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+
+                    // Header
+                    let (hdr_rect, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), 28.0),
+                        Sense::hover(),
+                    );
+                    let logo_r = Rect::from_min_size(
+                        Pos2::new(hdr_rect.left() + 4.0, hdr_rect.center().y - 8.0),
+                        Vec2::splat(16.0),
+                    );
+                    self.paint_app_logo(ui.painter(), logo_r, &p);
+                    ui.painter().text(
+                        Pos2::new(logo_r.right() + 8.0, hdr_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        "Stable DM",
+                        FontId::proportional(12.5),
+                        p.text_primary,
+                    );
+                    if active_count > 0 {
+                        let badge_txt = format!("{active_count} active");
+                        let badge_r = Rect::from_center_size(
+                            Pos2::new(hdr_rect.right() - 28.0, hdr_rect.center().y),
+                            Vec2::new(52.0, 18.0),
+                        );
+                        ui.painter()
+                            .rect_filled(badge_r, CornerRadius::same(9), p.accent_soft);
+                        ui.painter().text(
+                            badge_r.center(),
+                            Align2::CENTER_CENTER,
+                            badge_txt,
+                            FontId::proportional(10.0),
+                            p.accent_primary,
+                        );
+                    }
+
+                    ui.painter().line_segment(
+                        [
+                            Pos2::new(hdr_rect.left() + 2.0, hdr_rect.bottom() + 2.0),
+                            Pos2::new(hdr_rect.right() - 2.0, hdr_rect.bottom() + 2.0),
+                        ],
+                        Stroke::new(1.0_f32, p.border_subtle),
+                    );
+                    ui.add_space(4.0);
+
+                    let queue_label = if self.queue_running {
+                        "Stop Queue"
+                    } else {
+                        "Start Queue"
+                    };
+                    let items: [(&str, bool); 5] = [
+                        ("Show Window", false),
+                        ("New Download", false),
+                        (queue_label, false),
+                        ("Settings", false),
+                        ("Exit", true),
+                    ];
+                    for (idx, (label, is_danger)) in items.into_iter().enumerate() {
+                        if is_danger {
+                            let sep_y = ui.cursor().top() + 2.0;
+                            let avail_w = ui.available_width();
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(ui.cursor().left() + 2.0, sep_y),
+                                    Pos2::new(ui.cursor().left() + avail_w - 2.0, sep_y),
+                                ],
+                                Stroke::new(1.0_f32, p.border_subtle),
+                            );
+                            ui.add_space(6.0);
+                        }
+                        let (r, resp) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 28.0),
+                            Sense::click(),
+                        );
+                        let hov = anim_hover(vp_ctx, ui.id().with(("tray_item", idx)), resp.hovered());
+                        if hov > 0.01 {
+                            let bg = if is_danger {
+                                Color32::from_rgba_unmultiplied(
+                                    p.status_err.r(),
+                                    p.status_err.g(),
+                                    p.status_err.b(),
+                                    (40.0 * hov) as u8,
+                                )
+                            } else {
+                                lerp_color(Color32::TRANSPARENT, p.bg_hover, hov)
+                            };
+                            ui.painter().rect_filled(r, CornerRadius::same(7), bg);
+                        }
+                        let fg = if is_danger {
+                            lerp_color(p.text_primary, p.status_err, hov.max(0.35))
+                        } else {
+                            lerp_color(p.text_primary, p.accent_primary, hov * 0.65)
+                        };
+                        ui.painter().text(
+                            Pos2::new(r.left() + 10.0, r.center().y),
+                            Align2::LEFT_CENTER,
+                            label,
+                            FontId::proportional(12.5),
+                            fg,
+                        );
+                        if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            trigger_action = Some(label);
+                            close_menu = true;
+                        }
+                    }
+                });
+        });
+
+        if let Some(action) = trigger_action {
+            match action {
+                "Show Window" => self.restore_from_tray(ctx),
+                "New Download" => {
+                    self.restore_from_tray(ctx);
+                    self.open_new_download_modal();
+                }
+                "Start Queue" => {
+                    self.queue_running = true;
+                    self.tick_queue_scheduler();
+                    self.store.record_action("[QUEUE] Started");
+                }
+                "Stop Queue" => {
+                    self.queue_running = false;
+                    self.store.record_action("[QUEUE] Stopped");
+                }
+                "Settings" => {
+                    self.restore_from_tray(ctx);
+                    self.active_view = ActiveView::Settings;
+                }
+                "Exit" => {
+                    self.really_exit = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                _ => {}
+            }
+        }
+        if close_menu {
+            self.tray_menu_pos = None;
+            self.tray_menu_focused_once = false;
+        }
+    }
+}
+
 impl eframe::App for DownloadManagerApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         Color32::TRANSPARENT.to_normalized_gamma_f32()
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.tray.destroy();
         self.download_manager
             .stop_all(&mut self.store.user_data.downloads);
         self.store.flush_now();
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.really_exit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.minimize_to_tray(ctx);
+        }
+
+        while let Ok(ev) = self.tray.rx.try_recv() {
+            match ev {
+                TrayEvent::ShowMain => {
+                    self.tray_menu_pos = None;
+                    self.tray_menu_focused_once = false;
+                    self.restore_from_tray(ctx);
+                }
+                TrayEvent::OpenMenu(pos) => {
+                    self.tray_menu_focused_once = false;
+                    self.tray_menu_pos = Some(pos);
+                }
+            }
+        }
         if self.logo_texture.is_none() {
             let rgba = include_bytes!("../assets/icon64.rgba");
             let img = egui::ColorImage::from_rgba_unmultiplied([64, 64], rgba);
@@ -3506,6 +3754,7 @@ impl eframe::App for DownloadManagerApp {
         self.render_help_modal(ctx);
         self.render_internet_permission_modal(ctx);
         self.render_download_popups(ctx);
+        self.render_tray_menu(ctx);
 
         // Mild bluish-tinted edge stroke across the entire window (including title bar)
         let mild_edge = Color32::from_rgba_unmultiplied(
