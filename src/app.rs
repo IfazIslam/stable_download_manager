@@ -3246,8 +3246,16 @@ fn spawn_download_bg_thread(
                 if !completed.is_empty() {
                     sh.pending_completed.extend(completed);
                 }
-                for vp in sh.vp_ctxs.values() {
-                    vp.request_repaint();
+                for &dl_id in sh.items.keys() {
+                    if let Some(ref mc) = sh.main_ctx {
+                        mc.request_repaint_of(egui::ViewportId::from_hash_of((
+                            "dl_popup_win",
+                            dl_id,
+                        )));
+                    }
+                    if let Some(vp) = sh.vp_ctxs.get(&dl_id) {
+                        vp.request_repaint();
+                    }
                 }
                 if let Some(ref mc) = sh.main_ctx {
                     mc.request_repaint_of(egui::ViewportId::ROOT);
@@ -3481,6 +3489,11 @@ fn render_deferred_popup(
     if item.status == DownloadStatus::Downloading && !is_dragging_vp {
         let interval = if vp_focused { 16 } else { 40 };
         vp_ctx.request_repaint_after(Duration::from_millis(interval));
+        if vp_focused {
+            if let Some(mc) = shared.lock().unwrap().main_ctx.clone() {
+                mc.request_repaint_after(Duration::from_millis(50));
+            }
+        }
     }
 
     egui::TopBottomPanel::top(format!("popup_title_{dl_id}"))
@@ -4158,6 +4171,11 @@ impl eframe::App for DownloadManagerApp {
         {
             let main_focused = ctx.input(|i| i.viewport().focused) == Some(true);
             ctx.request_repaint_after(Duration::from_millis(if main_focused { 16 } else { 50 }));
+            if main_focused {
+                for &dl_id in &self.open_download_windows {
+                    ctx.request_repaint_of(egui::ViewportId::from_hash_of(("dl_popup_win", dl_id)));
+                }
+            }
         }
 
         self.handle_keyboard_shortcuts(ctx);
