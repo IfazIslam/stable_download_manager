@@ -148,6 +148,7 @@ struct ActiveWorker {
 #[derive(Default)]
 pub struct DownloadManager {
     workers: HashMap<u64, ActiveWorker>,
+    pub rate_limit_bps: u64,
 }
 
 impl DownloadManager {
@@ -171,6 +172,9 @@ impl DownloadManager {
             .arg(segments.clamp(1, 32).to_string());
         if !item.temp_dir.trim().is_empty() {
             cmd.arg("--temp-dir").arg(&item.temp_dir);
+        }
+        if self.rate_limit_bps > 0 {
+            cmd.arg("--rate-limit").arg(self.rate_limit_bps.to_string());
         }
         if let Some(ref fmt) = item.format_spec {
             if !fmt.trim().is_empty() {
@@ -619,4 +623,54 @@ pub fn format_speed(bps: f64) -> String {
         return "0 KB/s".to_owned();
     }
     format!("{}/s", format_bytes(bps as u64))
+}
+
+pub fn trigger_windows_shutdown() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let out = Command::new("shutdown")
+            .args([
+                "/s",
+                "/t",
+                "20",
+                "/c",
+                "Stable Download Manager: All downloads finished.",
+            ])
+            .creation_flags(0x0800_0000)
+            .output();
+        let ok = out.map(|o| o.status.success()).unwrap_or(false);
+        if !ok {
+            // Fallback with UAC elevation if standard user lacks shutdown privilege
+            let _ = Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    "Start-Process shutdown -ArgumentList '/s /t 20' -Verb RunAs",
+                ])
+                .creation_flags(0x0800_0000)
+                .spawn();
+        }
+    }
+}
+
+pub fn prompt_admin_permission_if_needed() {
+    #[cfg(windows)]
+    {
+        #[link(name = "shell32")]
+        unsafe extern "system" {
+            fn IsUserAnAdmin() -> i32;
+        }
+        if unsafe { IsUserAnAdmin() } == 0 {
+            use std::os::windows::process::CommandExt;
+            let _ = Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    "Start-Process cmd -ArgumentList '/c exit 0' -Verb RunAs -WindowStyle Hidden",
+                ])
+                .creation_flags(0x0800_0000)
+                .spawn();
+        }
+    }
 }

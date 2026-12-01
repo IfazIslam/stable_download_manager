@@ -52,6 +52,14 @@ pub struct AppSettings {
     pub theme_mode: ThemeMode,
     #[serde(default)]
     pub accent_preset: AccentPreset,
+    #[serde(default = "default_custom_accent")]
+    pub custom_accent_rgb: [u8; 3],
+    #[serde(default)]
+    pub speed_limit_value: u32,
+    #[serde(default)]
+    pub speed_limit_mbps: bool,
+    #[serde(default)]
+    pub shutdown_on_finish: bool,
     #[serde(default = "default_true")]
     pub colored_toolbar: bool,
     #[serde(default = "default_github_repo")]
@@ -80,6 +88,10 @@ impl Default for AppSettings {
             internet_access_granted: None,
             theme_mode: ThemeMode::Dark,
             accent_preset: AccentPreset::Blue,
+            custom_accent_rgb: default_custom_accent(),
+            speed_limit_value: 0,
+            speed_limit_mbps: false,
+            shutdown_on_finish: false,
             colored_toolbar: true,
             github_repo: default_github_repo(),
             browser_extensions: BrowserExtensionSettings::default(),
@@ -100,6 +112,23 @@ pub struct UserData {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_custom_accent() -> [u8; 3] {
+    [168, 199, 250]
+}
+
+impl AppSettings {
+    pub fn speed_limit_bytes_per_sec(&self) -> u64 {
+        if self.speed_limit_value == 0 {
+            return 0;
+        }
+        if self.speed_limit_mbps {
+            (self.speed_limit_value as u64) * 125_000
+        } else {
+            (self.speed_limit_value as u64) * 1_048_576
+        }
+    }
 }
 
 fn default_github_repo() -> String {

@@ -230,7 +230,13 @@ def analyze_url(url: str, ffmpeg_path: str | None) -> int:
             return 1
 
 
-def download_direct_file(url: str, out_dir: str, temp_dir: str, custom_filename: str) -> int:
+def download_direct_file(
+    url: str,
+    out_dir: str,
+    temp_dir: str,
+    custom_filename: str,
+    rate_limit_bps: int = 0,
+) -> int:
     os.makedirs(out_dir, exist_ok=True)
     os.makedirs(temp_dir, exist_ok=True)
 
@@ -267,13 +273,21 @@ def download_direct_file(url: str, out_dir: str, temp_dir: str, custom_filename:
         win_bytes = 0
 
         with open(part_path, mode) as f:
+            rl_start = time.monotonic()
+            rl_bytes = 0
             while True:
-                chunk = resp.read(256 * 1024)
+                chunk = resp.read(128 * 1024)
                 if not chunk:
                     break
                 f.write(chunk)
                 downloaded += len(chunk)
                 win_bytes += len(chunk)
+                if rate_limit_bps > 0:
+                    rl_bytes += len(chunk)
+                    expected = rl_bytes / float(rate_limit_bps)
+                    elapsed = time.monotonic() - rl_start
+                    if expected > elapsed:
+                        time.sleep(min(expected - elapsed, 1.0))
 
                 now = time.monotonic()
                 if now - last_emit >= 0.10:
@@ -336,6 +350,7 @@ def main() -> int:
     parser.add_argument("--format", default="", help="Optional yt-dlp format selector or 'direct'")
     parser.add_argument("--filename", default="", help="Optional custom output filename")
     parser.add_argument("--segments", type=int, default=8, help="Concurrent fragment downloads")
+    parser.add_argument("--rate-limit", type=int, default=0, help="Speed limit in bytes/sec (0 = unlimited)")
     parser.add_argument("--analyze", action="store_true", help="Analyze URL and list resolutions")
     args = parser.parse_args()
 
@@ -350,7 +365,9 @@ def main() -> int:
 
     if args.format.strip() == "direct" or (not is_media_platform_url(args.url) and not args.format.strip()):
         try:
-            return download_direct_file(args.url, args.out_dir, temp_dir, args.filename)
+            return download_direct_file(
+                args.url, args.out_dir, temp_dir, args.filename, max(0, args.rate_limit)
+            )
         except Exception as exc:
             if args.format.strip() == "direct":
                 emit({"type": "error", "message": str(exc)})
@@ -466,6 +483,8 @@ def main() -> int:
         "progress_hooks": [progress_hook],
         "postprocessor_hooks": [postprocessor_hook],
     }
+    if args.rate_limit > 0:
+        ydl_opts["ratelimit"] = args.rate_limit
     if ffmpeg_path:
         ydl_opts["ffmpeg_location"] = ffmpeg_path
         ydl_opts["merge_output_format"] = "mp4"

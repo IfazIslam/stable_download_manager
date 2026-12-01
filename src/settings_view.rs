@@ -86,28 +86,31 @@ impl SettingsState {
     }
 }
 
-fn preset_swatch_color(preset: AccentPreset, mode: ThemeMode) -> Color32 {
-    match (preset, mode) {
-        (AccentPreset::Blue, ThemeMode::Dark) => Color32::from_rgb(168, 199, 250),
+fn preset_swatch_color(preset: AccentPreset, mode: ThemeMode, custom_rgb: [u8; 3]) -> Color32 {
+    let resolved = mode.resolve();
+    match (preset, resolved) {
+        (AccentPreset::Blue, ThemeMode::Dark | ThemeMode::System) => Color32::from_rgb(168, 199, 250),
         (AccentPreset::Blue, ThemeMode::Light) => Color32::from_rgb(11, 87, 208),
-        (AccentPreset::Teal, ThemeMode::Dark) => Color32::from_rgb(128, 218, 228),
+        (AccentPreset::Teal, ThemeMode::Dark | ThemeMode::System) => Color32::from_rgb(128, 218, 228),
         (AccentPreset::Teal, ThemeMode::Light) => Color32::from_rgb(0, 104, 116),
-        (AccentPreset::Emerald, ThemeMode::Dark) => Color32::from_rgb(129, 224, 168),
+        (AccentPreset::Emerald, ThemeMode::Dark | ThemeMode::System) => Color32::from_rgb(129, 224, 168),
         (AccentPreset::Emerald, ThemeMode::Light) => Color32::from_rgb(20, 108, 46),
-        (AccentPreset::Amber, ThemeMode::Dark) => Color32::from_rgb(248, 200, 100),
+        (AccentPreset::Amber, ThemeMode::Dark | ThemeMode::System) => Color32::from_rgb(248, 200, 100),
         (AccentPreset::Amber, ThemeMode::Light) => Color32::from_rgb(176, 96, 0),
-        (AccentPreset::Violet, ThemeMode::Dark) => Color32::from_rgb(208, 188, 255),
+        (AccentPreset::Violet, ThemeMode::Dark | ThemeMode::System) => Color32::from_rgb(208, 188, 255),
         (AccentPreset::Violet, ThemeMode::Light) => Color32::from_rgb(103, 80, 164),
+        (AccentPreset::Custom, _) => Color32::from_rgb(custom_rgb[0], custom_rgb[1], custom_rgb[2]),
     }
 }
 
 fn accent_swatch_pill(
     ui: &mut egui::Ui,
     preset: AccentPreset,
+    custom_rgb: [u8; 3],
     selected: bool,
     p: &ThemePalette,
 ) -> egui::Response {
-    let swatch = preset_swatch_color(preset, p.mode);
+    let swatch = preset_swatch_color(preset, p.mode, custom_rgb);
     let label = preset.label();
     let font = FontId::proportional(11.5);
     let galley = ui
@@ -615,9 +618,9 @@ pub fn render_settings_page(
                             },
                         );
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                        for mode in [ThemeMode::Dark, ThemeMode::Light, ThemeMode::System] {
                             let selected = store.settings.theme_mode == mode;
-                            let desired = Vec2::new(96.0, 30.0);
+                            let desired = Vec2::new(92.0, 30.0);
                             let (r, resp) = ui.allocate_exact_size(desired, Sense::click());
                             let hov = anim_hover(ui.ctx(), resp.id, resp.hovered());
                             let bg = if selected {
@@ -634,7 +637,7 @@ pub fn render_settings_page(
                             draw_mode_glyph(
                                 ui.painter(),
                                 Pos2::new(r.left() + 18.0, r.center().y),
-                                mode == ThemeMode::Dark,
+                                mode.resolve() == ThemeMode::Dark,
                                 fg,
                             );
                             ui.painter().text(
@@ -671,7 +674,14 @@ pub fn render_settings_page(
                             ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
                             for preset in AccentPreset::ALL {
                                 let selected = store.settings.accent_preset == preset;
-                                if accent_swatch_pill(ui, preset, selected, p).clicked()
+                                if accent_swatch_pill(
+                                    ui,
+                                    preset,
+                                    store.settings.custom_accent_rgb,
+                                    selected,
+                                    p,
+                                )
+                                .clicked()
                                     && !selected
                                 {
                                     store.settings.accent_preset = preset;
@@ -679,6 +689,16 @@ pub fn render_settings_page(
                                         "[THEME] Accent -> {}",
                                         preset.label()
                                     ));
+                                    dirty = true;
+                                }
+                            }
+                            if store.settings.accent_preset == AccentPreset::Custom {
+                                if egui::color_picker::color_edit_button_srgb(
+                                    ui,
+                                    &mut store.settings.custom_accent_rgb,
+                                )
+                                .changed()
+                                {
                                     dirty = true;
                                 }
                             }
@@ -748,6 +768,77 @@ pub fn render_settings_page(
                         "Persist download state and queue progress immediately to local storage",
                         p,
                     ) {
+                        dirty = true;
+                    }
+
+                    ui.horizontal(|ui| {
+                        let unit = if store.settings.speed_limit_mbps {
+                            "Mbps"
+                        } else {
+                            "MB/s"
+                        };
+                        ui.allocate_ui_with_layout(
+                            Vec2::new((ui.available_width() - 150.0).max(200.0), 42.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                let lbl = if store.settings.speed_limit_value == 0 {
+                                    "Speed Limit (0 = Unlimited)"
+                                } else {
+                                    "Download Speed Limit"
+                                };
+                                if modern_slider_u32(
+                                    ui,
+                                    "speed_limit",
+                                    lbl,
+                                    &mut store.settings.speed_limit_value,
+                                    0..=200,
+                                    unit,
+                                    p,
+                                ) {
+                                    dirty = true;
+                                }
+                            },
+                        );
+                        ui.add_space(10.0);
+                        if themed_button(
+                            ui,
+                            "MB/s",
+                            !store.settings.speed_limit_mbps,
+                            false,
+                            p,
+                        )
+                        .clicked()
+                            && store.settings.speed_limit_mbps
+                        {
+                            store.settings.speed_limit_mbps = false;
+                            dirty = true;
+                        }
+                        if themed_button(
+                            ui,
+                            "Mbps",
+                            store.settings.speed_limit_mbps,
+                            false,
+                            p,
+                        )
+                        .clicked()
+                            && !store.settings.speed_limit_mbps
+                        {
+                            store.settings.speed_limit_mbps = true;
+                            dirty = true;
+                        }
+                    });
+
+                    if modern_toggle(
+                        ui,
+                        "shutdown_on_finish",
+                        &mut store.settings.shutdown_on_finish,
+                        "Turn off Windows automatically when downloads finish",
+                        "Shuts down PC once all active downloads complete (may ask admin permission)",
+                        p,
+                    ) {
+                        if store.settings.shutdown_on_finish {
+                            crate::downloader::prompt_admin_permission_if_needed();
+                        }
                         dirty = true;
                     }
                 },

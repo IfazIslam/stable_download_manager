@@ -10,6 +10,7 @@ pub enum ThemeMode {
     #[default]
     Dark,
     Light,
+    System,
 }
 
 impl ThemeMode {
@@ -17,8 +18,63 @@ impl ThemeMode {
         match self {
             Self::Dark => "Dark",
             Self::Light => "White",
+            Self::System => "System",
         }
     }
+
+    pub fn resolve(self) -> Self {
+        match self {
+            Self::System => {
+                if is_windows_light_theme() {
+                    Self::Light
+                } else {
+                    Self::Dark
+                }
+            }
+            other => other,
+        }
+    }
+}
+
+fn is_windows_light_theme() -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn RegGetValueW(
+                hkey: isize,
+                lp_sub_key: *const u16,
+                lp_value: *const u16,
+                dw_flags: u32,
+                pdw_type: *mut u32,
+                pv_data: *mut u32,
+                pcb_data: *mut u32,
+            ) -> i32;
+        }
+        const HKEY_CURRENT_USER: isize = -2147483647; // 0x80000001
+        const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+        let sub: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+            .encode_utf16()
+            .collect();
+        let val: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
+        let mut data: u32 = 0;
+        let mut size: u32 = 4;
+        let res = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                sub.as_ptr(),
+                val.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                &mut data,
+                &mut size,
+            )
+        };
+        if res == 0 {
+            return data != 0;
+        }
+    }
+    false
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -29,15 +85,17 @@ pub enum AccentPreset {
     Emerald,
     Amber,
     Violet,
+    Custom,
 }
 
 impl AccentPreset {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Blue,
         Self::Teal,
         Self::Emerald,
         Self::Amber,
         Self::Violet,
+        Self::Custom,
     ];
 
     pub fn label(self) -> &'static str {
@@ -47,6 +105,7 @@ impl AccentPreset {
             Self::Emerald => "Emerald",
             Self::Amber => "Amber",
             Self::Violet => "Violet",
+            Self::Custom => "More Colors",
         }
     }
 }
@@ -79,6 +138,15 @@ impl ThemePalette {
     }
 
     pub fn for_mode_and_accent(mode: ThemeMode, accent: AccentPreset) -> Self {
+        Self::for_mode_accent_custom(mode, accent, [168, 199, 250])
+    }
+
+    pub fn for_mode_accent_custom(
+        mode: ThemeMode,
+        accent: AccentPreset,
+        custom_rgb: [u8; 3],
+    ) -> Self {
+        let resolved = mode.resolve();
         let (acc_dark, acc_light) = match accent {
             AccentPreset::Blue => (
                 Color32::from_rgb(168, 199, 250),
@@ -100,17 +168,21 @@ impl ThemePalette {
                 Color32::from_rgb(208, 188, 255),
                 Color32::from_rgb(103, 80, 164),
             ),
+            AccentPreset::Custom => {
+                let c = Color32::from_rgb(custom_rgb[0], custom_rgb[1], custom_rgb[2]);
+                (c, c)
+            }
         };
-        let acc = match mode {
-            ThemeMode::Dark => acc_dark,
+        let acc = match resolved {
+            ThemeMode::Dark | ThemeMode::System => acc_dark,
             ThemeMode::Light => acc_light,
         };
         let active_dark = lerp_color(Color32::from_rgb(28, 34, 48), acc, 0.28);
         let active_light = lerp_color(Color32::from_rgb(226, 232, 244), acc, 0.22);
 
-        match mode {
-            ThemeMode::Dark => Self {
-                mode,
+        match resolved {
+            ThemeMode::Dark | ThemeMode::System => Self {
+                mode: resolved,
                 bg_window: Color32::from_rgb(13, 14, 18),
                 bg_surface: Color32::from_rgb(24, 26, 32),
                 bg_elevated: Color32::from_rgb(32, 35, 43),
@@ -130,7 +202,7 @@ impl ThemePalette {
                 progress_track: Color32::from_rgb(42, 46, 56),
             },
             ThemeMode::Light => Self {
-                mode,
+                mode: resolved,
                 bg_window: Color32::from_rgb(240, 244, 249),
                 bg_surface: Color32::from_rgb(255, 255, 255),
                 bg_elevated: Color32::from_rgb(255, 255, 255),
@@ -154,9 +226,10 @@ impl ThemePalette {
 }
 
 pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
-    let p = ThemePalette::for_mode(mode);
-    let mut visuals = match mode {
-        ThemeMode::Dark => egui::Visuals::dark(),
+    let resolved = mode.resolve();
+    let p = ThemePalette::for_mode(resolved);
+    let mut visuals = match resolved {
+        ThemeMode::Dark | ThemeMode::System => egui::Visuals::dark(),
         ThemeMode::Light => egui::Visuals::light(),
     };
     visuals.window_fill = p.bg_elevated;
@@ -247,7 +320,9 @@ pub fn draw_animated_progress_bar(
                     Pos2::new(clipped_max, fill_rect.bottom()),
                 );
                 let shimmer_color = match palette.mode {
-                    ThemeMode::Dark => Color32::from_rgba_unmultiplied(235, 245, 255, 48),
+                    ThemeMode::Dark | ThemeMode::System => {
+                        Color32::from_rgba_unmultiplied(235, 245, 255, 48)
+                    }
                     ThemeMode::Light => Color32::from_rgba_unmultiplied(255, 255, 255, 88),
                 };
                 ui.painter().rect_filled(shimmer_rect, pill, shimmer_color);
